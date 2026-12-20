@@ -119,7 +119,8 @@ GUIDELINES:
 4. Never provide a definitive diagnosis or prescribe medication. Always recommend consulting a licensed clinician.
 5. Never ask the patient to share sensitive identifiers (SSN, passport, address, passwords).`;
 
-    const model = Netlify.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
+    const primaryModel = Netlify.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
+    const candidateModels = [...new Set([primaryModel, 'gemini-flash-lite-latest'])];
     const contents = [
       ...safeHistory.map((m) => ({
         role: m.role === 'user' ? 'user' : 'model',
@@ -128,29 +129,40 @@ GUIDELINES:
       { role: 'user', parts: [{ text: message }] },
     ];
 
-    const gemRes = await fetch(
-      `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': geminiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemPrompt }],
-          },
-          contents,
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 1024,
-          },
-        }),
-      }
-    );
+    const reqBody = JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemPrompt }],
+      },
+      contents,
+      generationConfig: {
+        temperature: 0.4,
+        maxOutputTokens: 1024,
+      },
+    });
 
-    if (!gemRes.ok) {
-      const errStatus = gemRes.status;
+    let gemRes: Response | null = null;
+    let usedModel = primaryModel;
+    for (const candidate of candidateModels) {
+      usedModel = candidate;
+      const attempt = await fetch(
+        `${GEMINI_API_BASE}/${encodeURIComponent(candidate)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiKey,
+          },
+          body: reqBody,
+        }
+      );
+      gemRes = attempt;
+      if (attempt.ok || (attempt.status !== 404 && attempt.status !== 503 && attempt.status !== 429)) {
+        break;
+      }
+    }
+
+    if (!gemRes || !gemRes.ok) {
+      const errStatus = gemRes?.status ?? 502;
       const errMsg =
         errStatus === 401 || errStatus === 403
           ? 'Gemini API rejected the configured key. Please rotate or check API permissions.'
@@ -168,7 +180,7 @@ GUIDELINES:
 
     return Response.json({
       text: text || 'I processed your request but received an empty response.',
-      model,
+      model: usedModel,
       sources: [],
     });
   } catch (err) {

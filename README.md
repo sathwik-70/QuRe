@@ -17,7 +17,7 @@ QuRe is a patient-owned medical vault built with React, Supabase, Google Drive, 
   - Server-enforced audit logs (`access_logs` has no client `INSERT` policy) with immediate revocation (`revoke_clinical_session`).
   - Path-scoped `hospital_uploads` storage policies (`{patient_id}/...`).
 - **Server-Side AI & Drive Proxies:**
-  - `netlify/functions/ai-concierge.mts`: Verifies the caller's Supabase JWT, reads their own `reports` metadata under RLS, and proxies Google Gemini (`gemini-2.5-flash`) using server-side `GEMINI_API_KEY` — zero API keys in the browser bundle.
+  - `netlify/functions/ai-concierge.mts`: Verifies the caller's Supabase JWT, reads their own `reports` metadata under RLS, and proxies Google Gemini (`gemini-3.5-flash-lite` with fallback) using server-side `GEMINI_API_KEY` — zero API keys in the browser bundle.
   - `supabase/functions/drive-proxy`: Enforces Supabase RLS before streaming encrypted ciphertext bytes from Google Drive to authorized browsers for in-memory decryption (avoids CORS issues without exposing plaintext).
   - `supabase/functions/ai-concierge`: Optional fallback proxy if you configure `OPENROUTER_API_KEY` on Supabase Edge Functions for local development.
 - **Light Frosted-Glass Botanical Theme:** Soft mint/alabaster frosted glass surfaces with emerald and forest-green gradients across Patient, Clinical Node, and Admin Governance portals.
@@ -63,7 +63,7 @@ npm run dev
 The dev server runs on `http://localhost:3000`.
 
 ### AI Concierge Secret
-Set `GEMINI_API_KEY` in **Netlify Site Settings → Environment variables** (used server-side by `netlify/functions/ai-concierge.mts`, never bundled into browser JS). Optional: `GEMINI_MODEL` (defaults to `gemini-2.5-flash`). For local `vite dev` fallback, you can alternatively set `OPENROUTER_API_KEY` in Supabase Edge Function Secrets.
+Set `GEMINI_API_KEY` in **Netlify Site Settings → Environment variables** (used server-side by `netlify/functions/ai-concierge.mts`, never bundled into browser JS). Optional: `GEMINI_MODEL` (defaults to `gemini-3.5-flash-lite`). For local `vite dev` fallback, you can alternatively set `OPENROUTER_API_KEY` in Supabase Edge Function Secrets.
 
 ### Scripts
 - `npm run dev` — Start Vite dev server on port 3000
