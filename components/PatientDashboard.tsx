@@ -762,7 +762,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             <div>
               <h3 className="font-serif text-xl font-bold text-[#062b1f]">Health Concierge</h3>
               <p className="text-[10px] text-emerald-800 uppercase font-bold tracking-widest">
-                Server-proxied OpenRouter • Gemini 2.5 Pro
+                Server-proxied Gemini 2.5 Flash
               </p>
             </div>
             <button

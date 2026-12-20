@@ -16,9 +16,10 @@ QuRe is a patient-owned medical vault built with React, Supabase, Google Drive, 
   - Unverified hospitals cannot bypass the UI to call clinical RPCs or read/write reports.
   - Server-enforced audit logs (`access_logs` has no client `INSERT` policy) with immediate revocation (`revoke_clinical_session`).
   - Path-scoped `hospital_uploads` storage policies (`{patient_id}/...`).
-- **Server-Side Edge Functions (`supabase/functions/`):**
-  - `ai-concierge`: Proxies OpenRouter requests using `OPENROUTER_API_KEY` from Supabase Secrets — zero API keys in the frontend bundle.
-  - `drive-proxy`: Enforces Supabase RLS before streaming encrypted ciphertext bytes from Google Drive to authorized browsers for in-memory decryption (avoids CORS issues without exposing plaintext).
+- **Server-Side AI & Drive Proxies:**
+  - `netlify/functions/ai-concierge.mts`: Verifies the caller's Supabase JWT, reads their own `reports` metadata under RLS, and proxies Google Gemini (`gemini-2.5-flash`) using server-side `GEMINI_API_KEY` — zero API keys in the browser bundle.
+  - `supabase/functions/drive-proxy`: Enforces Supabase RLS before streaming encrypted ciphertext bytes from Google Drive to authorized browsers for in-memory decryption (avoids CORS issues without exposing plaintext).
+  - `supabase/functions/ai-concierge`: Optional fallback proxy if you configure `OPENROUTER_API_KEY` on Supabase Edge Functions for local development.
 - **Light Frosted-Glass Botanical Theme:** Soft mint/alabaster frosted glass surfaces with emerald and forest-green gradients across Patient, Clinical Node, and Admin Governance portals.
 - **Upgrades & Fixes:**
   - In-app decrypted PDF preview modal (`RecordCard`), search & category filters, Patient **Access & Consent Log** tab with instant session revocation, Vault recovery key backup/restore modal, accurate admin dashboard stats (`get_admin_stats`), safe transit-sync deletion ordering (DB update must succeed before removing Supabase transit file), camera cleanup on cancel/unmount, and strict PDF/image/text upload validation.
@@ -61,8 +62,8 @@ npm run dev
 ```
 The dev server runs on `http://localhost:3000`.
 
-### Supabase Edge Function Secret
-Set `OPENROUTER_API_KEY` in **Supabase Dashboard → Edge Functions → Secrets** (or `supabase secrets set OPENROUTER_API_KEY=...`). Optional: `OPENROUTER_MODEL` (defaults to `google/gemini-2.5-pro`).
+### AI Concierge Secret
+Set `GEMINI_API_KEY` in **Netlify Site Settings → Environment variables** (used server-side by `netlify/functions/ai-concierge.mts`, never bundled into browser JS). Optional: `GEMINI_MODEL` (defaults to `gemini-2.5-flash`). For local `vite dev` fallback, you can alternatively set `OPENROUTER_API_KEY` in Supabase Edge Function Secrets.
 
 ### Scripts
 - `npm run dev` — Start Vite dev server on port 3000
