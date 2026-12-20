@@ -1,65 +1,272 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MedicalRecord } from '../types';
 import { supabase } from '../services/supabase';
 import { downloadFile } from '../services/driveService';
+import { decryptBlobIfNeeded } from '../services/cryptoService';
 
-interface Props { record: MedicalRecord; canDownload?: boolean; }
+interface Props {
+  record: MedicalRecord;
+  vaultKey?: string | null;
+  canDownload?: boolean;
+  onDelete?: (record: MedicalRecord) => void;
+}
 
-const RecordCard: React.FC<Props> = ({ record, canDownload = true }) => {
-  const [downloading, setDownloading] = useState(false);
+const CATEGORY_STYLE: Record<string, string> = {
+  'Lab Result': 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  Imaging: 'bg-green-50 text-green-800 border-green-200',
+  Prescription: 'bg-lime-50 text-lime-800 border-lime-200',
+  'Clinical Note': 'bg-teal-50 text-teal-800 border-teal-200',
+  Vaccination: 'bg-emerald-100/70 text-emerald-900 border-emerald-300',
+};
 
-  const handleDownload = async () => {
-    if (downloading) return;
-    setDownloading(true);
-    try {
-      let blob: Blob;
-      if (record.storage_provider === 'SUPABASE') {
-        const { data, error } = await supabase.storage.from('hospital_uploads').download(record.drive_file_id);
-        if (error) throw error; blob = data as Blob;
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a'); a.href = url; a.download = `${record.title}.${record.file_extension}`; a.click(); URL.revokeObjectURL(url);
-      } else {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session?.provider_token) {
-          // Hospital user: provider_token is missing. Open the Google Drive file directly.
-          window.open(`https://drive.google.com/file/d/${record.drive_file_id}/view`, '_blank');
-          setDownloading(false);
-          return;
-        }
-        // Patient user: Use raw download API.
-        blob = await downloadFile(session.provider_token, record.drive_file_id);
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a'); a.href = url; a.download = `${record.title}.${record.file_extension}`; a.click(); URL.revokeObjectURL(url);
+const CATEGORY_ICON: Record<string, string> = {
+  Imaging: '🩻',
+  Prescription: '💊',
+  'Lab Result': '🧪',
+  Vaccination: '💉',
+  'Clinical Note': '📋',
+};
+
+const RecordCard: React.FC<Props> = ({ record, vaultKey, canDownload = true, onDelete }) => {
+  const [busy, setBusy] = useState<'view' | 'download' | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const fetchDecryptedBlob = async (): Promise<Blob> => {
+    let rawBlob: Blob;
+
+    if (record.storage_provider === 'SUPABASE') {
+      const { data, error } = await supabase.storage
+        .from('hospital_uploads')
+        .download(record.drive_file_id);
+      if (error || !data) {
+        throw new Error(error?.message || 'Could not download clinical transit file.');
       }
-    } catch (err) { console.error(err); alert("Download failed."); } finally { setDownloading(false); }
+      rawBlob = data;
+    } else {
+      const { data: { session } } = await supabase.auth.getSession();
+
+      // Patients with a live Google OAuth token stream straight from Drive;
+      // hospitals (or patients with expired OAuth token) fetch ciphertext via RLS-enforced drive-proxy.
+      if (session?.provider_token && record.patient_id === session.user.id) {
+        rawBlob = await downloadFile(session.provider_token, record.drive_file_id);
+      } else {
+        const accessToken = session?.access_token;
+        if (!accessToken) throw new Error('Please sign in again to access this record.');
+
+        const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+        const apiKey =
+          import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+          import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+        const res = await fetch(`${supabaseUrl}/functions/v1/drive-proxy`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            apikey: apiKey || '',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ reportId: record.id }),
+        });
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => null);
+          throw new Error(
+            errJson?.error || `Could not retrieve record via secure proxy (HTTP ${res.status}).`
+          );
+        }
+        rawBlob = await res.blob();
+      }
+    }
+
+    const { blob } = await decryptBlobIfNeeded(
+      rawBlob,
+      vaultKey,
+      record.mime_type || 'application/pdf'
+    );
+    return blob;
   };
 
-  const getIcon = (cat: string) => {
-    switch (cat) { case 'Imaging': return '🩻'; case 'Prescription': return '💊'; case 'Lab Result': return '🩸'; case 'Vaccination': return '💉'; default: return '📄'; }
+  const handleAction = async (mode: 'view' | 'download') => {
+    if (busy) return;
+    setBusy(mode);
+    setErrorMsg('');
+    try {
+      const decrypted = await fetchDecryptedBlob();
+      const url = URL.createObjectURL(decrypted);
+
+      if (mode === 'view') {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        setPreviewUrl(url);
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        const ext = record.file_extension || 'pdf';
+        a.download = `${record.title}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (err: any) {
+      console.error('Record access error:', err);
+      setErrorMsg(err?.message || 'Unable to open this record.');
+    } finally {
+      setBusy(null);
+    }
   };
 
-  const dateStr = new Date(record.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const dateStr = new Date(record.created_at).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+  const badgeStyle = CATEGORY_STYLE[record.category] || 'bg-emerald-50 text-emerald-800 border-emerald-200';
 
   return (
-    <div className="glass-btn p-4 md:p-5 rounded-2xl flex items-center justify-between gap-4 group cursor-default border border-white/5 hover:border-emerald-500/30 hover:bg-gradient-to-r hover:from-white/5 hover:to-emerald-900/10">
-      <div className="flex items-center gap-4 min-w-0">
-        <div className="w-10 h-10 md:w-12 md:h-12 shrink-0 bg-gradient-to-br from-emerald-500/20 to-teal-500/10 rounded-xl md:rounded-2xl flex items-center justify-center text-lg md:text-xl border border-emerald-500/20 text-emerald-100 shadow-inner group-hover:scale-110 transition duration-300">
-          {getIcon(record.category)}
+    <>
+      <div className="glass-btn p-4 rounded-2xl flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 shrink-0 bg-gradient-to-br from-emerald-100 to-green-50 rounded-xl flex items-center justify-center text-lg border border-emerald-200/80 shadow-sm">
+              {CATEGORY_ICON[record.category] || '📄'}
+            </div>
+            <div className="min-w-0">
+              <h5 className="font-bold text-sm text-[#062b1f] truncate">{record.title}</h5>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                <span className={`text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-full border ${badgeStyle}`}>
+                  {record.category}
+                </span>
+                <span className="text-[10px] text-[#5d8272] font-mono">{dateStr}</span>
+                {record.is_encrypted ? (
+                  <span
+                    title="End-to-end encrypted with AES-256-GCM"
+                    className="text-[9px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full"
+                  >
+                    🔒 E2EE
+                  </span>
+                ) : (
+                  <span
+                    title="Stored unencrypted (legacy record)"
+                    className="text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-full"
+                  >
+                    Standard
+                  </span>
+                )}
+                {record.storage_provider === 'SUPABASE' && (
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-lime-800 bg-lime-50 border border-lime-200 px-1.5 py-0.5 rounded-full">
+                    Transit Queue
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {canDownload && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => handleAction('view')}
+                disabled={busy !== null}
+                title="Preview decrypted record"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-emerald-700 hover:text-white hover:bg-emerald-600 bg-emerald-50 border border-emerald-200 transition cursor-pointer disabled:opacity-50"
+              >
+                {busy === 'view' ? (
+                  <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                )}
+              </button>
+              <button
+                onClick={() => handleAction('download')}
+                disabled={busy !== null}
+                title="Download decrypted PDF"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-emerald-700 hover:text-white hover:bg-emerald-600 bg-emerald-50 border border-emerald-200 transition cursor-pointer disabled:opacity-50"
+              >
+                {busy === 'download' ? (
+                  <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                  </svg>
+                )}
+              </button>
+              {onDelete && (
+                <button
+                  onClick={() => onDelete(record)}
+                  disabled={busy !== null}
+                  title="Remove record"
+                  className="w-9 h-9 rounded-xl flex items-center justify-center text-rose-600 hover:text-white hover:bg-rose-600 bg-rose-50 border border-rose-200 transition cursor-pointer disabled:opacity-50"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )}
         </div>
-        <div className="min-w-0">
-          <h5 className="font-bold text-sm text-white tracking-wide truncate">{record.title}</h5>
-          <div className="flex flex-wrap items-center gap-2 md:gap-3 mt-1">
-            <span className="text-[9px] md:text-[10px] text-emerald-300 uppercase tracking-widest font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/10 truncate max-w-full">{record.category}</span>
-            <span className="text-[9px] md:text-[10px] text-white/30 font-mono shrink-0">{dateStr}</span>
+
+        {errorMsg && (
+          <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button onClick={() => setErrorMsg('')} className="text-rose-500 hover:text-rose-800 font-bold cursor-pointer">
+              ×
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Decrypted PDF Preview Modal */}
+      {previewUrl && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-enter">
+          <div className="glass-panel w-full max-w-5xl h-[86vh] rounded-[2rem] flex flex-col overflow-hidden border-emerald-200">
+            <div className="flex items-center justify-between px-6 py-4 bg-white/80 border-b border-emerald-100">
+              <div className="min-w-0">
+                <h4 className="font-serif font-bold text-lg text-[#062b1f] truncate">{record.title}</h4>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">
+                  {record.is_encrypted ? 'Decrypted in browser memory (AES-256-GCM)' : 'Standard PDF Preview'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider transition"
+                >
+                  Open Tab
+                </a>
+                <button
+                  onClick={() => {
+                    URL.revokeObjectURL(previewUrl);
+                    setPreviewUrl(null);
+                  }}
+                  className="w-9 h-9 rounded-xl bg-white hover:bg-rose-50 border border-emerald-200 text-[#335c4b] hover:text-rose-700 font-bold transition cursor-pointer"
+                  aria-label="Close preview"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <iframe
+              src={previewUrl}
+              title={record.title}
+              className="w-full flex-1 bg-white"
+            />
           </div>
         </div>
-      </div>
-      {canDownload && (
-        <button onClick={handleDownload} disabled={downloading} className="w-8 h-8 md:w-10 md:h-10 shrink-0 rounded-lg md:rounded-xl flex items-center justify-center text-white/30 hover:bg-white/10 hover:text-emerald-400 transition border border-transparent hover:border-emerald-500/20 group-hover:bg-black/20">
-          {downloading ? <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin"></div> : <svg className="w-4 h-4 md:w-5 md:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>}
-        </button>
       )}
-    </div>
+    </>
   );
 };
 

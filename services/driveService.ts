@@ -2,127 +2,170 @@ const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
 const FOLDER_NAME = 'QURE records';
 
-// Simple in-memory cache to avoid repeated folder lookups in a single session
-let cachedFolderId: string | null = null;
+// Cache folder id scoped to the active Drive token prefix so account switches never collide.
+let cachedFolder: { key: string; id: string } | null = null;
+
+export class DriveAuthError extends Error {
+  constructor(message = 'Google Drive session expired. Please reconnect your Google account.') {
+    super(message);
+    this.name = 'DriveAuthError';
+  }
+}
+
+function tokenKey(token: string): string {
+  return token.slice(-16);
+}
+
+export function clearDriveCache(): void {
+  cachedFolder = null;
+}
+
+async function parseDriveError(res: Response, fallback: string): Promise<Error> {
+  const errBody = await res.json().catch(() => null);
+  const message = errBody?.error?.message || fallback;
+  if (res.status === 401) {
+    clearDriveCache();
+    return new DriveAuthError(message);
+  }
+  return new Error(`${message} (HTTP ${res.status})`);
+}
 
 export const ensureQuReFolder = async (token: string): Promise<string> => {
-  if (cachedFolderId) return cachedFolderId;
-
-  const query = encodeURIComponent(`name = '${FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
-
-  try {
-    // 1. Check if folder exists
-    const res = await fetch(`${DRIVE_API}?q=${query}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error?.message || 'Failed to access Drive API');
-    }
-
-    const data = await res.json();
-
-    // Return existing folder if found
-    if (data.files && data.files.length > 0) {
-      cachedFolderId = data.files[0].id;
-      return cachedFolderId!;
-    }
-
-    // 2. Create if not exists
-    const createRes = await fetch(DRIVE_API, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        name: FOLDER_NAME,
-        mimeType: 'application/vnd.google-apps.folder',
-        description: 'QuRe Health Identity Ledger'
-      })
-    });
-
-    if (!createRes.ok) throw new Error('Failed to create folder');
-
-    const folder = await createRes.json();
-    cachedFolderId = folder.id;
-    return folder.id;
-  } catch (error) {
-    console.error("Drive Folder Error:", error);
-    throw error;
+  const key = tokenKey(token);
+  if (cachedFolder && cachedFolder.key === key) {
+    return cachedFolder.id;
   }
+
+  const escapedName = FOLDER_NAME.replace(/'/g, "\\'");
+  const query = encodeURIComponent(
+    `name = '${escapedName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+  );
+
+  const res = await fetch(`${DRIVE_API}?q=${query}&fields=files(id,name)`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!res.ok) {
+    throw await parseDriveError(res, 'Failed to access Google Drive.');
+  }
+
+  const data = await res.json();
+  if (data.files && data.files.length > 0) {
+    cachedFolder = { key, id: data.files[0].id };
+    return cachedFolder.id;
+  }
+
+  const createRes = await fetch(`${DRIVE_API}?fields=id`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: FOLDER_NAME,
+      mimeType: 'application/vnd.google-apps.folder',
+      description: 'QuRe Encrypted Health Identity Ledger',
+    }),
+  });
+
+  if (!createRes.ok) {
+    throw await parseDriveError(createRes, 'Failed to create QuRe folder in Google Drive.');
+  }
+
+  const folder = await createRes.json();
+  cachedFolder = { key, id: folder.id };
+  return folder.id;
 };
 
 export const listDriveFiles = async (token: string, folderId: string) => {
   if (!folderId) return [];
-  const query = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
-  const res = await fetch(`${DRIVE_API}?q=${query}&fields=files(id, name, mimeType)`, {
-    headers: { Authorization: `Bearer ${token}` }
+  const escapedId = folderId.replace(/'/g, "\\'");
+  const query = encodeURIComponent(`'${escapedId}' in parents and trashed = false`);
+  const res = await fetch(`${DRIVE_API}?q=${query}&fields=files(id,name,mimeType)`, {
+    headers: { Authorization: `Bearer ${token}` },
   });
+  if (!res.ok) {
+    throw await parseDriveError(res, 'Failed to list Google Drive files.');
+  }
   const data = await res.json();
   return data.files || [];
 };
 
-export const uploadFile = async (token: string, folderId: string, file: File): Promise<string> => {
-  // Ensure folder ID is present. If not, try to get/create it on the fly.
+export const uploadFile = async (
+  token: string,
+  folderId: string,
+  file: File,
+  options: { allowEncryptedProxyShare?: boolean } = {}
+): Promise<string> => {
   let targetFolderId = folderId;
   if (!targetFolderId) {
     targetFolderId = await ensureQuReFolder(token);
   }
 
-  const metadata = { name: file.name, parents: [targetFolderId], mimeType: file.type };
-  const boundary = 'b_o_u_n_d_a_r_y';
+  const metadata = {
+    name: file.name,
+    parents: [targetFolderId],
+    mimeType: file.type || 'application/octet-stream',
+  };
 
-  const reader = new FileReader();
-  return new Promise((resolve, reject) => {
-    reader.onload = async () => {
-      const base64 = (reader.result as string).split(',')[1];
+  // Use native FormData multipart upload (avoids slow base64 memory bloat for large PDFs)
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json; charset=UTF-8' }));
+  form.append('file', file);
 
-      // Strict Multipart Body formatting
-      const body =
-        `--${boundary}\r\n` +
-        `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-        `${JSON.stringify(metadata)}\r\n` +
-        `--${boundary}\r\n` +
-        `Content-Type: ${file.type}\r\n` +
-        `Content-Transfer-Encoding: base64\r\n\r\n` +
-        `${base64}\r\n` +
-        `--${boundary}--`;
-
-      const res = await fetch(`${UPLOAD_API}?uploadType=multipart&fields=id`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': `multipart/related; boundary=${boundary}`
-        },
-        body
-      });
-      const json = await res.json();
-      if (json.error) {
-        reject(json.error);
-      } else {
-        // Grant "anyone with link" reader permissions so hospitals can view the file
-        try {
-          await fetch(`${DRIVE_API}/${json.id}/permissions`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ role: 'reader', type: 'anyone' })
-          });
-        } catch (permError) {
-          console.error("Failed to set file permissions:", permError);
-        }
-        resolve(json.id);
-      }
-    };
-    reader.onerror = (e) => reject(e);
-    reader.readAsDataURL(file);
+  const res = await fetch(`${UPLOAD_API}?uploadType=multipart&fields=id`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: form,
   });
+
+  if (!res.ok) {
+    throw await parseDriveError(res, 'Failed to upload file to Google Drive.');
+  }
+
+  const json = await res.json();
+  if (!json?.id) {
+    throw new Error('Google Drive did not return a file identifier.');
+  }
+
+  // Only grant reader link permission on AES-256-GCM encrypted ciphertext blobs
+  // so clinical nodes can stream encrypted bytes via drive-proxy without ever
+  // exposing plaintext medical data via a leaked URL.
+  if (options.allowEncryptedProxyShare) {
+    const permRes = await fetch(`${DRIVE_API}/${json.id}/permissions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ role: 'reader', type: 'anyone' }),
+    });
+    if (!permRes.ok) {
+      console.warn('Could not enable encrypted proxy link sharing:', permRes.status);
+    }
+  }
+
+  return json.id as string;
 };
 
 export const downloadFile = async (token: string, fileId: string): Promise<Blob> => {
-  const res = await fetch(`${DRIVE_API}/${fileId}?alt=media`, {
-    headers: { Authorization: `Bearer ${token}` }
+  const res = await fetch(`${DRIVE_API}/${encodeURIComponent(fileId)}?alt=media`, {
+    headers: { Authorization: `Bearer ${token}` },
   });
+  if (!res.ok) {
+    throw await parseDriveError(res, 'Failed to download file from Google Drive.');
+  }
   return await res.blob();
+};
+
+export const deleteDriveFile = async (token: string, fileId: string): Promise<void> => {
+  const res = await fetch(`${DRIVE_API}/${encodeURIComponent(fileId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok && res.status !== 404) {
+    throw await parseDriveError(res, 'Failed to remove file from Google Drive.');
+  }
 };

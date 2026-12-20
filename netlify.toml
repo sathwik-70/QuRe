@@ -3,4 +3,6 @@
   publish = "dist"
 
 [build.environment]
-  SECRETS_SCAN_OMIT_KEYS = "OPENROUTER_API_KEY,VITE_SUPABASE_ANON_KEY,VITE_SUPABASE_URL"
+  # Only public Supabase client coordinates are safe in frontend bundles.
+  # OPENROUTER_API_KEY MUST live in Supabase Edge Function Secrets, never here.
+  SECRETS_SCAN_OMIT_KEYS = "VITE_SUPABASE_URL,VITE_SUPABASE_ANON_KEY,VITE_SUPABASE_PUBLISHABLE_KEY"

@@ -1,4 +1,4 @@
-import * as React from "react";
+import * as React from 'react';
 
 interface Props {
   children?: React.ReactNode;
@@ -14,7 +14,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
     super(props);
     this.state = {
       hasError: false,
-      error: null
+      error: null,
     };
   }
 
@@ -23,30 +23,34 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error("Uncaught error:", error, errorInfo);
+    console.error('Uncaught error:', error, errorInfo);
   }
 
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-black p-4 text-center">
-            <div className="glass-panel p-10 rounded-3xl border-red-500/30 max-w-lg w-full relative overflow-hidden">
-                <div className="ambient-light"></div>
-                <div className="relative z-10">
-                  <div className="text-5xl mb-6">💥</div>
-                  <h1 className="text-3xl font-serif font-bold text-white mb-2">System Malfunction</h1>
-                  <p className="text-white/60 text-sm mb-8 leading-relaxed">
-                      The clinical node encountered a critical runtime error. 
-                      <br/>Please reboot the interface to restore connectivity.
-                  </p>
-                  <div className="bg-black/40 p-4 rounded-xl text-red-300/80 text-[10px] font-mono mb-8 text-left overflow-auto max-h-32 border border-red-500/10 shadow-inner">
-                      {this.state.error?.message}
-                  </div>
-                  <button onClick={() => window.location.reload()} className="w-full py-4 bg-white/5 hover:bg-white/10 rounded-xl text-xs font-bold uppercase tracking-[0.2em] text-white transition border border-white/5 hover:border-white/20 shadow-lg">
-                      Reboot System
-                  </button>
-                </div>
+        <div className="min-h-screen flex items-center justify-center p-4 text-center relative">
+          <div className="ambient-light"><div className="ambient-orb-3"></div></div>
+          <div className="glass-panel p-10 rounded-[2rem] border-rose-200 max-w-lg w-full relative z-10">
+            <div className="w-16 h-16 mx-auto mb-5 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
+              <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
             </div>
+            <h1 className="text-3xl font-serif font-bold text-[#062b1f] mb-2">Interface Interrupted</h1>
+            <p className="text-[#335c4b] text-sm mb-6 leading-relaxed">
+              The portal encountered an unexpected runtime error. Reload to restore your encrypted session.
+            </p>
+            <div className="bg-emerald-50/80 p-4 rounded-xl text-rose-700 text-xs font-mono mb-6 text-left overflow-auto max-h-32 border border-rose-200/70">
+              {this.state.error?.message || 'Unknown error'}
+            </div>
+            <button
+              onClick={() => window.location.reload()}
+              className="w-full py-3.5 btn-gradient rounded-xl text-xs font-bold uppercase tracking-[0.18em] cursor-pointer"
+            >
+              Reload Portal
+            </button>
+          </div>
         </div>
       );
     }

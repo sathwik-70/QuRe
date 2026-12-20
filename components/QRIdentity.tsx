@@ -1,43 +1,196 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
+import { supabase } from '../services/supabase';
+import { QrTokenResult } from '../types';
 
-interface Props { uuid: string; name: string; }
+interface Props {
+  name: string;
+  vaultKey: string | null;
+  qrIdentifier: string;
+}
 
-const QRIdentity: React.FC<Props> = ({ uuid, name }) => {
+const TTL_SECONDS = 60;
+
+function formatPairingCode(raw: string): string {
+  const clean = raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (clean.length === 12) {
+    return `${clean.slice(0, 4)}-${clean.slice(4, 8)}-${clean.slice(8, 12)}`;
+  }
+  return clean;
+}
+
+const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [timestamp, setTimestamp] = useState(Date.now());
+  const [tokenData, setTokenData] = useState<QrTokenResult | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(TTL_SECONDS);
+  const [issuing, setIssuing] = useState(false);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [includeKey, setIncludeKey] = useState(true);
 
-  useEffect(() => {
-    const interval = setInterval(() => setTimestamp(Date.now()), 30000);
-    return () => clearInterval(interval);
+  const issueToken = useCallback(async () => {
+    setIssuing(true);
+    setError('');
+    try {
+      const { data, error: rpcError } = await supabase.rpc('issue_qr_token', {
+        p_ttl_seconds: TTL_SECONDS,
+      });
+      if (rpcError) throw rpcError;
+      if (!data?.token || !data?.expires_at) {
+        throw new Error('Could not generate a one-time pairing token.');
+      }
+      setTokenData(data as QrTokenResult);
+      const remaining = Math.max(
+        1,
+        Math.ceil((new Date(data.expires_at).getTime() - Date.now()) / 1000)
+      );
+      setSecondsLeft(Math.min(TTL_SECONDS, remaining));
+    } catch (err: any) {
+      setError(err?.message || 'Unable to refresh QR key.');
+    } finally {
+      setIssuing(false);
+    }
   }, []);
 
   useEffect(() => {
-    if (canvasRef.current && uuid) {
-      QRCode.toCanvas(canvasRef.current, JSON.stringify({ pid: uuid, ts: timestamp, v: '2.0' }), {
-        width: 240, margin: 2, color: { dark: '#ffffff', light: '#00000000' }, errorCorrectionLevel: 'H'
-      });
+    issueToken();
+  }, [issueToken]);
+
+  useEffect(() => {
+    if (!tokenData) return;
+    const timer = setInterval(() => {
+      const remaining = Math.ceil(
+        (new Date(tokenData.expires_at).getTime() - Date.now()) / 1000
+      );
+      if (remaining <= 0) {
+        setSecondsLeft(0);
+        issueToken();
+      } else {
+        setSecondsLeft(remaining);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [tokenData, issueToken]);
+
+  useEffect(() => {
+    if (!canvasRef.current || !tokenData?.token) return;
+    const payload: Record<string, string> = {
+      t: tokenData.token,
+      v: '4.0',
+    };
+    // The AES-256-GCM Vault Key rides strictly inside the physical QR handshake — never stored in Supabase.
+    if (includeKey && vaultKey) {
+      payload.k = vaultKey;
     }
-  }, [uuid, timestamp]);
+
+    QRCode.toCanvas(canvasRef.current, JSON.stringify(payload), {
+      width: 224,
+      margin: 2,
+      color: { dark: '#063726', light: '#ffffffff' },
+      errorCorrectionLevel: 'M',
+    }).catch((err) => console.error('QR render error:', err));
+  }, [tokenData, vaultKey, includeKey]);
+
+  const copyCode = async () => {
+    if (!tokenData?.token) return;
+    try {
+      await navigator.clipboard.writeText(formatPairingCode(tokenData.token));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API may be unavailable on non-HTTPS origins
+    }
+  };
+
+  const progressPct = Math.max(0, Math.min(100, (secondsLeft / TTL_SECONDS) * 100));
 
   return (
-    <div className="glass-panel p-8 rounded-[2rem] flex flex-col items-center text-center max-w-sm mx-auto transform transition hover:scale-[1.02] duration-500 group border-emerald-500/10 hover:border-emerald-500/30 bg-gradient-to-b from-white/5 to-transparent">
-      <div className="flex items-center gap-2 mb-6">
-        <h3 className="text-emerald-400 font-bold uppercase tracking-[0.2em] text-xs">Identity Key</h3>
-        <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_10px_#10b981]"></div>
-      </div>
-      <div className="bg-black/40 p-4 rounded-3xl border border-white/10 relative overflow-hidden shadow-2xl">
-        <canvas ref={canvasRef} className="opacity-90 relative z-10 mix-blend-screen" />
-        <div className="absolute inset-0 bg-gradient-to-tr from-emerald-500/20 via-transparent to-cyan-500/20 opacity-0 group-hover:opacity-100 transition duration-700 pointer-events-none z-20"></div>
-        <div className="absolute inset-0 border-[3px] border-emerald-500/30 rounded-3xl opacity-0 group-hover:opacity-100 transition duration-500 scale-95 group-hover:scale-100 z-30"></div>
-        <div className="absolute -inset-[100%] bg-gradient-to-r from-transparent via-white/10 to-transparent rotate-45 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-1000 z-20 pointer-events-none"></div>
-      </div>
-      <div className="mt-8 space-y-2">
-        <h4 className="font-serif text-2xl font-bold text-white tracking-tight">{name}</h4>
-        <div className="inline-block px-3 py-1 rounded-full bg-white/5 border border-white/10">
-          <p className="text-[10px] font-mono text-emerald-400/80 uppercase tracking-widest">{uuid}</p>
+    <div className="glass-panel p-7 rounded-[2rem] flex flex-col items-center text-center max-w-sm mx-auto w-full">
+      <div className="flex items-center justify-between w-full mb-5">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <h3 className="text-emerald-800 font-bold uppercase tracking-[0.18em] text-[11px]">
+            One-Time Key
+          </h3>
         </div>
-        <p className="text-[9px] text-white/30 pt-2 uppercase tracking-wide font-bold">Auto-refreshes every 30s</p>
+        <button
+          onClick={issueToken}
+          disabled={issuing}
+          title="Issue a new single-use QR key"
+          className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-full transition cursor-pointer disabled:opacity-50"
+        >
+          {issuing ? 'Rotating...' : 'Refresh'}
+        </button>
+      </div>
+
+      <div className="bg-white p-3.5 rounded-3xl border border-emerald-100 shadow-inner relative overflow-hidden">
+        {error ? (
+          <div className="w-56 h-56 flex flex-col items-center justify-center p-4 text-center">
+            <span className="text-rose-600 text-xs font-semibold mb-3">{error}</span>
+            <button
+              onClick={issueToken}
+              className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <canvas ref={canvasRef} className={`block rounded-xl transition-opacity ${issuing ? 'opacity-40' : 'opacity-100'}`} />
+        )}
+      </div>
+
+      {/* Countdown Bar */}
+      <div className="w-full mt-5">
+        <div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-wider mb-1.5">
+          <span className="text-[#5d8272]">Single-use handshake</span>
+          <span className={secondsLeft <= 12 ? 'text-amber-700 font-mono' : 'text-emerald-700 font-mono'}>
+            {secondsLeft}s
+          </span>
+        </div>
+        <div className="h-1.5 w-full bg-emerald-100 rounded-full overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-700 ${
+              secondsLeft <= 12
+                ? 'bg-gradient-to-r from-amber-400 to-amber-500'
+                : 'bg-gradient-to-r from-emerald-500 to-green-400'
+            }`}
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </div>
+
+      {tokenData?.token && (
+        <button
+          onClick={copyCode}
+          className="mt-4 w-full py-2.5 px-3 rounded-xl bg-emerald-50/90 hover:bg-emerald-100/90 border border-emerald-200 flex items-center justify-between transition cursor-pointer"
+        >
+          <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-700">
+            Pairing Code
+          </span>
+          <span className="font-mono text-xs font-bold text-[#062b1f] tracking-wider">
+            {copied ? 'Copied!' : formatPairingCode(tokenData.token)}
+          </span>
+        </button>
+      )}
+
+      {/* E2EE toggle */}
+      {vaultKey && (
+        <label className="mt-3 w-full flex items-center justify-between text-[11px] text-[#335c4b] bg-white/60 border border-emerald-100 rounded-xl px-3 py-2 cursor-pointer">
+          <span className="font-semibold">Share decryption key in QR</span>
+          <input
+            type="checkbox"
+            checked={includeKey}
+            onChange={(e) => setIncludeKey(e.target.checked)}
+            className="accent-emerald-600 w-4 h-4 cursor-pointer"
+          />
+        </label>
+      )}
+
+      <div className="mt-5 pt-4 border-t border-emerald-100 w-full">
+        <h4 className="font-serif text-xl font-bold text-[#062b1f] tracking-tight truncate">{name}</h4>
+        <p className="text-[10px] font-mono text-[#5d8272] uppercase tracking-widest mt-1 truncate">
+          {qrIdentifier}
+        </p>
       </div>
     </div>
   );

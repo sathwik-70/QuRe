@@ -1,74 +1,152 @@
-import { jsPDF } from "jspdf";
+import { jsPDF } from 'jspdf';
 
-export const convertToPdf = async (file: File): Promise<File> => {
-  // If already PDF, return as is
-  if (file.type === 'application/pdf') {
-    return file;
+const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
+
+const ALLOWED_TEXT_TYPES = new Set([
+  'text/plain',
+  'text/csv',
+  'text/markdown',
+  'application/json',
+]);
+
+const ALLOWED_TEXT_EXTENSIONS = new Set(['txt', 'csv', 'md', 'json', 'log']);
+const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp']);
+
+function getExtension(name: string): string {
+  const idx = name.lastIndexOf('.');
+  return idx >= 0 ? name.slice(idx + 1).toLowerCase() : '';
+}
+
+function sanitizeBaseName(name: string): string {
+  const stripped = name.replace(/\.[^/.]+$/, '').trim();
+  const safe = stripped.replace(/[^\w\-. ]+/g, '_').slice(0, 120);
+  return safe || 'medical_record';
+}
+
+function readFileAsDataURL(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function readFileAsText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error('Could not read text file.'));
+    reader.readAsText(file);
+  });
+}
+
+// Rasterizes WebP/GIF/BMP cleanly onto an offscreen canvas so jsPDF always receives valid JPEG/PNG data.
+async function normalizeImageForPdf(file: File): Promise<{ dataUrl: string; format: 'PNG' | 'JPEG'; width: number; height: number }> {
+  const rawUrl = await readFileAsDataURL(file);
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Invalid or corrupted image file.'));
+    el.src = rawUrl;
+  });
+
+  if (file.type === 'image/png' || file.type === 'image/jpeg') {
+    return {
+      dataUrl: rawUrl,
+      format: file.type === 'image/png' ? 'PNG' : 'JPEG',
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+    };
   }
 
-  // Use the standard ES module import
-  const doc = new jsPDF();
-  const width = doc.internal.pageSize.getWidth();
-  const height = doc.internal.pageSize.getHeight();
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas context unavailable for image conversion.');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0);
+
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', 0.92),
+    format: 'JPEG',
+    width: canvas.width,
+    height: canvas.height,
+  };
+}
+
+export const SUPPORTED_UPLOAD_ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.txt,.csv,.md,.json';
+
+export const convertToPdf = async (file: File): Promise<File> => {
+  if (file.size === 0) {
+    throw new Error('The selected file is empty.');
+  }
+  if (file.size > MAX_FILE_SIZE_BYTES) {
+    throw new Error('File exceeds the 20 MB limit.');
+  }
+
+  const ext = getExtension(file.name);
+
+  if (file.type === 'application/pdf' || ext === 'pdf') {
+    return file.type === 'application/pdf'
+      ? file
+      : new File([file], `${sanitizeBaseName(file.name)}.pdf`, { type: 'application/pdf' });
+  }
+
+  const isImage = SUPPORTED_IMAGE_TYPES.has(file.type);
+  const isText = ALLOWED_TEXT_TYPES.has(file.type) || ALLOWED_TEXT_EXTENSIONS.has(ext);
+
+  if (!isImage && !isText) {
+    throw new Error(
+      'Unsupported file format. Please upload a PDF, image (PNG, JPG, WebP, GIF, BMP), or plain text file (TXT, CSV, MD, JSON).'
+    );
+  }
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 12;
 
   try {
-    if (file.type.startsWith('image/')) {
-      const imgData = await readFileAsDataURL(file);
-      const imgProps = doc.getImageProperties(imgData);
-
-      // Calculate aspect ratio to fit page
-      const ratio = imgProps.width / imgProps.height;
-      let w = width - 20; // 10px margin
+    if (isImage) {
+      const normalized = await normalizeImageForPdf(file);
+      const ratio = normalized.width / normalized.height;
+      let w = pageWidth - margin * 2;
       let h = w / ratio;
-
-      if (h > height - 20) {
-        h = height - 20;
+      if (h > pageHeight - margin * 2) {
+        h = pageHeight - margin * 2;
         w = h * ratio;
       }
-
-      const format = file.type === 'image/png' ? 'PNG' : 'JPEG';
-      doc.addImage(imgData, format, 10, 10, w, h, undefined, 'FAST');
+      const x = (pageWidth - w) / 2;
+      const y = (pageHeight - h) / 2;
+      doc.addImage(normalized.dataUrl, normalized.format, x, y, w, h, undefined, 'FAST');
     } else {
-      // Best-effort conversion for text and other recognizable text-based formats
       const text = await readFileAsText(file);
-      const splitText = doc.splitTextToSize(text, width - 20);
-
-      let yPosition = 10;
-      for (let i = 0; i < splitText.length; i++) {
-        if (yPosition > height - 20) {
+      if (text.includes('\u0000')) {
+        throw new Error('Binary content detected in text file.');
+      }
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10);
+      const lines = doc.splitTextToSize(text, pageWidth - margin * 2);
+      const lineHeight = 5.5;
+      let y = margin + 4;
+      for (const line of lines) {
+        if (y > pageHeight - margin) {
           doc.addPage();
-          yPosition = 10;
+          y = margin + 4;
         }
-        doc.text(splitText[i], 10, yPosition);
-        yPosition += 7; // approximate line height in points
+        doc.text(String(line), margin, y);
+        y += lineHeight;
       }
     }
 
     const pdfBlob = doc.output('blob');
-    const newName = file.name.replace(/\.[^/.]+$/, "") + ".pdf";
+    const newName = `${sanitizeBaseName(file.name)}.pdf`;
     return new File([pdfBlob], newName, { type: 'application/pdf' });
-
   } catch (e: any) {
-    console.error("PDF Conversion Failed", e);
-    // Explicitly fail so we do not upload a mismatched mimetype to the patient dashboard
-    throw new Error("Could not convert file to PDF. Please upload valid Image, Text, or PDF documents.");
+    console.error('PDF Conversion Failed:', e);
+    throw new Error(e?.message || 'Could not convert file to PDF.');
   }
-};
-
-const readFileAsDataURL = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-};
-
-const readFileAsText = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsText(file);
-  });
 };

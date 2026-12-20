@@ -1,37 +1,44 @@
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
-import { supabase } from './services/supabase';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
+import { supabase, isSupabaseConfigured } from './services/supabase';
+import { clearDriveCache } from './services/driveService';
 import { UserProfile, UserRole } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
-// Lazy Load Dashboards for Performance
 const PatientDashboard = React.lazy(() => import('./components/PatientDashboard'));
 const HospitalDashboard = React.lazy(() => import('./components/HospitalDashboard'));
 const AdminDashboard = React.lazy(() => import('./components/AdminDashboard'));
 
-const TIMEOUT_MS = 30 * 60 * 1000; // 30 Minutes
-const WARNING_MS = 60 * 1000; // 60 Seconds warning
+const TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
+const WARNING_MS = 60 * 1000; // 60 seconds warning
 
 const App: React.FC = () => {
   const [user, setUser] = useState<UserProfile | null>(null);
+  const userRef = useRef<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // LOGIN STATE
+  // Login state
   const [board, setBoard] = useState<'PATIENT' | 'PROVIDER'>('PATIENT');
   const [providerMode, setProviderMode] = useState<'LOGIN' | 'REGISTER'>('LOGIN');
   const [creds, setCreds] = useState({ email: '', password: '', hospitalName: '' });
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
-  // SESSION TIMEOUT STATE
+  // Idle timeout state (hospital sessions)
   const [lastActive, setLastActive] = useState(Date.now());
   const [showIdleWarning, setShowIdleWarning] = useState(false);
   const [countdown, setCountdown] = useState(60);
 
-  const [showLanding, setShowLanding] = useState(true);
+  // Subtle short intro splash (900ms)
+  const [showSplash, setShowSplash] = useState(true);
   const [isFadingOut, setIsFadingOut] = useState(false);
 
   useEffect(() => {
-    const fadeTimer = setTimeout(() => setIsFadingOut(true), 2000);
-    const removeTimer = setTimeout(() => setShowLanding(false), 2500);
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    const fadeTimer = setTimeout(() => setIsFadingOut(true), 900);
+    const removeTimer = setTimeout(() => setShowSplash(false), 1300);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(removeTimer);
@@ -40,19 +47,75 @@ const App: React.FC = () => {
 
   const logout = useCallback(async (reason?: string) => {
     setLoading(true);
+    clearDriveCache();
     await supabase.auth.signOut();
     setUser(null);
+    userRef.current = null;
     setLoading(false);
     setCreds({ email: '', password: '', hospitalName: '' });
     setShowIdleWarning(false);
+    setNotice('');
     if (reason) setError(reason);
   }, []);
 
+  const syncUser = useCallback(async (authUser: { id: string }) => {
+    if (userRef.current?.id === authUser.id) {
+      setLoading(false);
+      return;
+    }
+
+    let profile: UserProfile | null = null;
+    for (let i = 0; i < 4; i++) {
+      const { data, error: fetchErr } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+      if (fetchErr) {
+        console.error('Error fetching profile:', fetchErr.message);
+      }
+      if (data) {
+        profile = data as UserProfile;
+        break;
+      }
+      if (i < 3) await new Promise((r) => setTimeout(r, 700));
+    }
+
+    if (!profile) {
+      const { error: rpcError } = await supabase.rpc('sync_my_profile');
+      if (!rpcError) {
+        const { data } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', authUser.id)
+          .maybeSingle();
+        if (data) profile = data as UserProfile;
+      }
+    }
+
+    if (profile) {
+      setUser(profile);
+      userRef.current = profile;
+      setLastActive(Date.now());
+      setError('');
+    } else {
+      clearDriveCache();
+      await supabase.auth.signOut();
+      setError('Profile synchronization failed. Please try signing in again or contact governance.');
+    }
+    setLoading(false);
+  }, []);
+
   useEffect(() => {
-    // Check initial session manually to avoid race conditions
-    supabase.auth.getSession().then(({ data: { session }, error }) => {
-      if (error) {
-        console.warn("Session error (e.g., invalid refresh token):", error.message);
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      setError('Supabase environment variables are missing. Check your .env file.');
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data: { session }, error: sessErr }) => {
+      if (sessErr) {
+        console.warn('Session error:', sessErr.message);
         supabase.auth.signOut();
         setLoading(false);
         return;
@@ -64,34 +127,39 @@ const App: React.FC = () => {
       }
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_IN' && session?.user) {
-        setLoading(true);
-        await syncUser(session.user);
+        if (userRef.current?.id !== session.user.id) {
+          setLoading(true);
+          syncUser(session.user);
+        }
       } else if (event === 'SIGNED_OUT') {
+        clearDriveCache();
         setUser(null);
+        userRef.current = null;
         setLoading(false);
-      } else if (event === 'TOKEN_REFRESHED') {
-        console.log('Token refreshed successfully');
       }
     });
-    return () => subscription.unsubscribe();
-  }, []);
 
-  // ACTIVITY TRACKER
+    return () => subscription.unsubscribe();
+  }, [syncUser]);
+
+  // Activity tracker for hospital accounts
   useEffect(() => {
+    if (user?.role !== UserRole.HOSPITAL) return;
+    let lastTick = 0;
     const handleActivity = () => {
-      if (!showIdleWarning && user?.role === UserRole.HOSPITAL) {
-        setLastActive(Date.now());
+      if (showIdleWarning) return;
+      const now = Date.now();
+      if (now - lastTick > 2000) {
+        lastTick = now;
+        setLastActive(now);
       }
     };
-
-    // Throttle listeners slightly for performance if needed, but native events are usually fine
     window.addEventListener('mousemove', handleActivity);
     window.addEventListener('keydown', handleActivity);
     window.addEventListener('click', handleActivity);
     window.addEventListener('scroll', handleActivity);
-
     return () => {
       window.removeEventListener('mousemove', handleActivity);
       window.removeEventListener('keydown', handleActivity);
@@ -100,24 +168,19 @@ const App: React.FC = () => {
     };
   }, [showIdleWarning, user]);
 
-  // IDLE TIMER INTERVAL
   useEffect(() => {
     if (!user || user.role !== UserRole.HOSPITAL) return;
-
     const interval = setInterval(() => {
-      const now = Date.now();
-      const timeIdle = now - lastActive;
-
+      const timeIdle = Date.now() - lastActive;
       if (timeIdle > TIMEOUT_MS) {
-        logout("Session expired due to inactivity.");
-      } else if (timeIdle > (TIMEOUT_MS - WARNING_MS)) {
+        logout('Clinical session expired due to inactivity.');
+      } else if (timeIdle > TIMEOUT_MS - WARNING_MS) {
         setShowIdleWarning(true);
-        setCountdown(Math.ceil((TIMEOUT_MS - timeIdle) / 1000));
+        setCountdown(Math.max(0, Math.ceil((TIMEOUT_MS - timeIdle) / 1000)));
       } else {
         setShowIdleWarning(false);
       }
     }, 1000);
-
     return () => clearInterval(interval);
   }, [user, lastActive, logout]);
 
@@ -126,194 +189,182 @@ const App: React.FC = () => {
     setShowIdleWarning(false);
   };
 
-  const syncUser = async (authUser: any) => {
-    if (user?.id === authUser.id) {
-      setLoading(false);
-      return;
-    }
-
-    let profile: UserProfile | null = null;
-    for (let i = 0; i < 5; i++) {
-      const { data, error } = await supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle();
-      if (error) {
-        console.error("Error fetching profile:", error);
-      }
-      if (data) {
-        profile = data as UserProfile;
-        break;
-      }
-      if (i < 4) await new Promise(r => setTimeout(r, 1000));
-    }
-
-    if (profile) {
-      setUser(profile);
-    } else {
-      console.warn("Profile not found. Attempting to recover...");
-      const { error: rpcError } = await supabase.rpc('sync_my_profile');
-
-      let recoveredProfile = null;
-      if (!rpcError) {
-        const { data } = await supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle();
-        recoveredProfile = data;
-      }
-
-      if (recoveredProfile) {
-        setUser(recoveredProfile as UserProfile);
-      } else {
-        await supabase.auth.signOut();
-        setError("Profile synchronization failed. Please ask the admin to recreate your account, or sign up with a different email.");
-      }
-    }
-    setLoading(false);
-  };
-
   const handlePatientLogin = async () => {
+    setError('');
+    setNotice('');
     setLoading(true);
-    await supabase.auth.signInWithOAuth({
+    const { error: oauthErr } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo: window.location.origin,
-        scopes: 'https://www.googleapis.com/auth/drive.file'
-      }
+        scopes: 'https://www.googleapis.com/auth/drive.file',
+      },
     });
+    if (oauthErr) {
+      setError(oauthErr.message || 'Google sign-in failed. Ensure Google OAuth is enabled in Supabase.');
+      setLoading(false);
+    }
   };
 
   const handleProviderAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError('');
+    setNotice('');
 
     try {
       if (providerMode === 'REGISTER') {
-        if (!creds.hospitalName) throw new Error("Hospital Name is required.");
+        if (!creds.hospitalName.trim()) throw new Error('Hospital name is required.');
+        if (creds.password.length < 8) throw new Error('Password must be at least 8 characters.');
 
-        const { data, error } = await supabase.auth.signUp({
-          email: creds.email,
+        const { data, error: signUpErr } = await supabase.auth.signUp({
+          email: creds.email.trim().toLowerCase(),
           password: creds.password,
           options: {
             data: {
-              full_name: creds.hospitalName,
-              role_request: 'HOSPITAL' // Signals trigger to create unverified Hospital role
-            }
-          }
+              full_name: creds.hospitalName.trim(),
+              role_request: 'HOSPITAL',
+            },
+          },
         });
-        if (error) throw error;
+        if (signUpErr) throw signUpErr;
 
-        // If auto-login happened (e.g., email confirmation disabled), sign them out so they can't bypass verification
         if (data.session) {
           await supabase.auth.signOut();
         }
-
-        alert("Registration Submitted! Your account is pending Admin authorization.");
-        setLoading(false);
+        setNotice('Access request submitted. Your clinical node will activate after admin authorization.');
+        setCreds({ email: '', password: '', hospitalName: '' });
         setProviderMode('LOGIN');
+        setLoading(false);
       } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: creds.email,
-          password: creds.password
+        const { error: signInErr } = await supabase.auth.signInWithPassword({
+          email: creds.email.trim().toLowerCase(),
+          password: creds.password,
         });
-        if (error) throw error;
+        if (signInErr) throw signInErr;
       }
     } catch (err: any) {
-      setError(err.message || "Authentication Failed");
+      setError(err?.message || 'Authentication failed.');
       setLoading(false);
     }
   };
 
-  const LandingAnimation = () => (
-    <div className={`min-h-screen flex flex-col items-center justify-center relative overflow-hidden bg-black z-50 ${isFadingOut ? 'animate-fade-out' : 'animate-enter'}`}>
-      <div className="ambient-light"><div className="ambient-orb-3"></div></div>
-      <div className="relative z-10 flex items-center justify-center">
-        <h1 className="text-7xl md:text-9xl font-serif font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 animate-pulse tracking-tighter drop-shadow-[0_0_30px_rgba(16,185,129,0.5)]">
-          QuRe
-        </h1>
-      </div>
-      <div className="absolute bottom-20 text-emerald-500/50 font-bold tracking-[0.5em] uppercase text-xs animate-bounce">
-        Sovereign Health Node
-      </div>
-    </div>
-  );
-
-  const Loader = () => (
-    <div className="min-h-screen flex flex-col items-center justify-center relative overflow-hidden bg-black">
-      <div className="ambient-light"><div className="ambient-orb-3"></div></div>
-      <div className="relative z-10 glass-panel w-32 h-32 rounded-3xl flex items-center justify-center animate-pulse border-emerald-500/20">
-        <img src="/logo.png" alt="QuRe Logo" className="w-16 h-16 object-contain" />
-      </div>
-      <div className="mt-8 text-emerald-400 font-bold tracking-[0.3em] uppercase text-xs relative z-10 bg-emerald-500/10 px-4 py-2 rounded-full border border-emerald-500/20">Establishing Link</div>
-    </div>
-  );
-
-  if (showLanding) return <LandingAnimation />;
-  if (loading) return <Loader />;
-
-  // LOGGED IN VIEW
-  if (user) {
-    if (user.role === UserRole.PATIENT && board === 'PROVIDER') {
-      return (
-        <div className="min-h-screen flex items-center justify-center bg-black p-4">
-          <div className="glass-panel p-10 rounded-[2rem] max-w-md text-center border-red-500/30">
-            <div className="text-4xl mb-4">⛔</div>
-            <h1 className="text-2xl font-serif font-bold text-white mb-2">Access Restricted</h1>
-            <p className="text-white/60 text-sm mb-6">
-              You have logged in with a Patient account on the Clinical Node.
-            </p>
-            <button onClick={() => setBoard('PATIENT')} className="px-6 py-3 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-bold uppercase tracking-widest text-white transition">Switch to Patient View</button>
+  if (showSplash) {
+    return (
+      <div className={`min-h-screen flex flex-col items-center justify-center relative overflow-hidden ${isFadingOut ? 'animate-fade-out' : 'animate-enter'}`}>
+        <div className="ambient-light"><div className="ambient-orb-3"></div></div>
+        <div className="relative z-10 flex flex-col items-center">
+          <div className="w-20 h-20 rounded-3xl glass-panel flex items-center justify-center mb-5 shadow-lg">
+            <img src="/logo.png" alt="QuRe Logo" className="w-11 h-11 object-contain" />
           </div>
+          <h1 className="text-6xl md:text-8xl font-serif font-bold text-gradient tracking-tight">
+            QuRe
+          </h1>
+          <p className="mt-4 text-emerald-800/70 font-bold tracking-[0.42em] uppercase text-[11px]">
+            Sovereign Health Vault
+          </p>
         </div>
-      );
-    }
+      </div>
+    );
+  }
 
+  if (loading) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center relative overflow-hidden">
+        <div className="ambient-light"><div className="ambient-orb-3"></div></div>
+        <div className="relative z-10 glass-panel w-28 h-28 rounded-3xl flex items-center justify-center animate-pulse">
+          <img src="/logo.png" alt="QuRe Logo" className="w-14 h-14 object-contain" />
+        </div>
+        <div className="mt-6 text-emerald-800 font-bold tracking-[0.28em] uppercase text-[11px] bg-white/70 px-5 py-2 rounded-full border border-emerald-200 backdrop-blur-md">
+          Securing Link
+        </div>
+      </div>
+    );
+  }
+
+  // Logged-in dashboard shell
+  if (user) {
     return (
       <ErrorBoundary>
-        <div className="min-h-screen transition-opacity duration-700 ease-in-out relative">
+        <div className="min-h-screen relative">
           <div className="ambient-light"><div className="ambient-orb-3"></div></div>
 
-          <nav className="fixed top-0 w-full z-40 glass-panel border-x-0 border-t-0 rounded-none px-4 md:px-6 py-4 flex justify-between items-center backdrop-blur-xl bg-black/20">
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 bg-white/5 rounded-xl flex items-center justify-center font-serif font-bold text-lg text-white shadow-inner relative overflow-hidden group border border-white/10">
-                <img src="/logo.png" alt="QuRe Logo" className="w-6 h-6 object-contain relative z-10" />
+          <nav className="fixed top-0 w-full z-40 px-4 md:px-6 py-3">
+            <div className="max-w-7xl mx-auto glass-panel rounded-2xl px-4 md:px-6 py-3 flex justify-between items-center">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 bg-gradient-to-br from-emerald-100 to-green-50 rounded-xl flex items-center justify-center border border-emerald-200 shadow-sm">
+                  <img src="/logo.png" alt="QuRe Logo" className="w-5 h-5 object-contain" />
+                </div>
+                <div>
+                  <span className="font-serif font-bold text-xl tracking-tight text-[#062b1f] leading-none block">
+                    QuRe
+                  </span>
+                  <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-emerald-700 hidden sm:block">
+                    V4.0 • E2EE
+                  </span>
+                </div>
               </div>
-              <span className="font-serif font-bold text-xl hidden sm:block tracking-tight text-white drop-shadow-md">QuRe</span>
-            </div>
-            <div className="flex items-center gap-6">
-              <div className="text-right hidden sm:block">
-                <p className="font-bold text-sm text-white">{user.full_name}</p>
-                <p className="text-[10px] text-emerald-300 font-bold uppercase tracking-widest">{user.role} ACCESS</p>
+
+              <div className="flex items-center gap-4">
+                <div className="text-right hidden sm:block">
+                  <p className="font-bold text-sm text-[#062b1f] leading-tight">{user.full_name}</p>
+                  <p className="text-[10px] text-emerald-700 font-bold uppercase tracking-widest">
+                    {user.role} {user.role === UserRole.HOSPITAL && !user.is_verified ? '• PENDING' : 'PORTAL'}
+                  </p>
+                </div>
+                <button
+                  onClick={() => logout()}
+                  title="Sign out"
+                  aria-label="Sign out"
+                  className="w-10 h-10 rounded-xl flex items-center justify-center bg-white/80 border border-emerald-200 text-[#335c4b] hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition cursor-pointer"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                  </svg>
+                </button>
               </div>
-              <button onClick={() => logout()} className="glass-btn w-10 h-10 rounded-xl flex items-center justify-center text-red-300 hover:bg-red-500/10 hover:text-red-200 hover:border-red-500/30 transition-colors">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
-              </button>
             </div>
           </nav>
 
-          <main className="pt-28 pb-20 relative z-10 px-4">
-            <Suspense fallback={<div className="flex justify-center py-20"><div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div></div>}>
+          <main className="pt-24 pb-16 relative z-10 px-4">
+            <Suspense
+              fallback={
+                <div className="flex justify-center py-24">
+                  <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                </div>
+              }
+            >
               {user.role === UserRole.PATIENT && <PatientDashboard user={user} />}
               {user.role === UserRole.HOSPITAL && <HospitalDashboard user={user} />}
               {user.role === UserRole.ADMIN && <AdminDashboard user={user} />}
             </Suspense>
           </main>
 
-          {/* IDLE TIMEOUT MODAL */}
           {showIdleWarning && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-enter">
-              <div className="glass-panel p-8 rounded-[2.5rem] max-w-sm w-full text-center border-yellow-500/30 shadow-[0_0_50px_rgba(234,179,8,0.1)]">
-                <div className="w-16 h-16 rounded-full bg-yellow-500/10 flex items-center justify-center mx-auto mb-6 relative">
-                  <svg className="w-8 h-8 text-yellow-500 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                  <div className="absolute inset-0 border-2 border-yellow-500/30 rounded-full animate-ping opacity-20"></div>
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/30 backdrop-blur-md p-4 animate-enter">
+              <div className="glass-panel p-8 rounded-[2rem] max-w-sm w-full text-center border-amber-200">
+                <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto mb-5 text-amber-700">
+                  <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
                 </div>
-                <h3 className="text-2xl font-serif font-bold text-white mb-2">Session Expiring</h3>
-                <p className="text-white/60 text-sm mb-6">For security, your clinical session will automatically close in:</p>
-
-                <div className="text-5xl font-mono font-bold text-yellow-400 mb-8 tabular-nums">
+                <h3 className="text-2xl font-serif font-bold text-[#062b1f] mb-2">Session Expiring</h3>
+                <p className="text-[#335c4b] text-sm mb-5">
+                  For patient privacy, your clinical session will close in:
+                </p>
+                <div className="text-5xl font-mono font-bold text-amber-700 mb-6 tabular-nums">
                   00:{countdown.toString().padStart(2, '0')}
                 </div>
-
-                <button onClick={extendSession} className="w-full py-4 bg-yellow-500 text-black rounded-xl font-bold uppercase tracking-widest text-xs hover:bg-yellow-400 transition shadow-lg transform hover:-translate-y-1">
-                  Stay Logged In
+                <button
+                  onClick={extendSession}
+                  className="w-full py-3.5 btn-gradient rounded-xl font-bold uppercase tracking-widest text-xs cursor-pointer"
+                >
+                  Stay Signed In
                 </button>
-                <button onClick={() => logout("User initiated logout")} className="mt-4 text-white/40 text-[10px] font-bold uppercase tracking-widest hover:text-white transition">
+                <button
+                  onClick={() => logout('Signed out by user.')}
+                  className="mt-3 text-[#5d8272] text-[11px] font-bold uppercase tracking-widest hover:text-[#062b1f] transition cursor-pointer"
+                >
                   Log Out Now
                 </button>
               </div>
@@ -324,93 +375,184 @@ const App: React.FC = () => {
     );
   }
 
-  // LOGIN SCREEN (SPLIT BOARDS)
+  // Split login screen
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative z-10">
+    <div className="min-h-screen flex flex-col items-center justify-center p-4 py-12 relative z-10">
       <div className="ambient-light"><div className="ambient-orb-3"></div></div>
 
-      <div className="max-w-5xl w-full grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
+      <div className="text-center mb-10 max-w-2xl">
+        <div className="inline-flex items-center gap-2.5 bg-white/75 border border-emerald-200 px-4 py-1.5 rounded-full backdrop-blur-md shadow-sm mb-5">
+          <img src="/logo.png" alt="QuRe" className="w-4 h-4 object-contain" />
+          <span className="text-[11px] font-bold uppercase tracking-[0.22em] text-emerald-800">
+            QuRe • Sovereign Health V4.0
+          </span>
+        </div>
+        <h1 className="text-4xl md:text-5xl font-serif font-bold text-gradient tracking-tight">
+          Your medical records, under your key.
+        </h1>
+        <p className="text-[#335c4b] text-sm md:text-base mt-3 max-w-xl mx-auto">
+          End-to-end encrypted Google Drive storage paired with single-use rotating QR handshakes for verified clinics.
+        </p>
+      </div>
 
-        {/* Patient Board */}
-        <div id="patient-board" onClick={() => { setBoard('PATIENT'); setError(''); }} className={`glass-panel p-6 md:p-8 rounded-[2rem] md:rounded-[2.5rem] cursor-pointer transition-all duration-500 transform ${board === 'PATIENT' ? 'md:scale-105 border-emerald-500/30 shadow-2xl bg-white/5' : 'md:scale-95 opacity-60 hover:opacity-80'}`}>
-          <div className="mb-6 md:mb-8">
-            <div className="w-12 h-12 md:w-16 md:h-16 bg-gradient-to-br from-emerald-400/30 via-teal-500/20 to-cyan-500/20 rounded-2xl flex items-center justify-center text-emerald-200 mb-4 border border-emerald-500/20 shadow-inner">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6 md:w-8 md:h-8">
+      <div className="max-w-5xl w-full grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+        {/* Patient Access */}
+        <div
+          id="patient-board"
+          onClick={() => {
+            setBoard('PATIENT');
+            setError('');
+          }}
+          className={`glass-panel p-7 md:p-9 rounded-[2rem] cursor-pointer transition-all duration-300 flex flex-col justify-between ${
+            board === 'PATIENT'
+              ? 'ring-2 ring-emerald-400/70 bg-white/90 shadow-xl'
+              : 'opacity-80 hover:opacity-100'
+          }`}
+        >
+          <div className="mb-7">
+            <div className="w-14 h-14 bg-gradient-to-br from-emerald-100 via-green-100 to-lime-100 rounded-2xl flex items-center justify-center text-emerald-800 mb-5 border border-emerald-200 shadow-sm">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.7} stroke="currentColor" className="w-7 h-7">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" />
               </svg>
             </div>
-            <h2 className="text-2xl md:text-3xl font-serif font-bold text-white mb-2">Patient Access</h2>
-            <p className="text-emerald-200/60 text-xs md:text-sm leading-relaxed">Secure, sovereign health vault. Manage your records and identity keys.</p>
+            <h2 className="text-2xl md:text-3xl font-serif font-bold text-[#062b1f] mb-2">Patient Vault</h2>
+            <p className="text-[#335c4b] text-sm leading-relaxed">
+              Encrypt and store your medical records in your personal Google Drive. Share access only with a live 60-second QR key.
+            </p>
           </div>
 
-          {board === 'PATIENT' && (
-            <div className="animate-enter space-y-4">
-              <button id="btn-patient-login" onClick={handlePatientLogin} className="w-full py-3 md:py-4 bg-white text-black rounded-xl font-bold flex items-center justify-center gap-3 transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-xl hover:shadow-white/20 text-sm">
-                <svg className="w-5 h-5" viewBox="0 0 24 24"><path fill="currentColor" d="M12.48 10.92v3.28h7.84c-.24 1.84-.908 3.152-1.896 4.136-1.248 1.248-3.224 2.632-7.344 2.632-6.616 0-11.744-5.352-11.744-11.968S4.584 2.36 11.2 2.36c3.576 0 6.16 1.416 8.136 3.296l2.32-2.32C19.216 1.136 15.656 0 11.2 0 5.016 0 0 5.016 0 11.2s5.016 11.2 11.2 11.2c3.336 0 5.88-1.104 7.84-3.152 2.016-2.016 2.648-4.84 2.648-7.12 0-.68-.048-1.32-.144-1.92h-9.064z" /></svg>
-                Continue with Google
-              </button>
-              <div className="text-center">
-                <p className="text-[10px] text-white/30 uppercase tracking-widest font-bold">Encrypted via Google Drive</p>
+          <div className="space-y-3">
+            {board === 'PATIENT' && error && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">
+                {error}
               </div>
+            )}
+            <button
+              id="btn-patient-login"
+              onClick={(e) => {
+                e.stopPropagation();
+                setBoard('PATIENT');
+                handlePatientLogin();
+              }}
+              className="w-full py-3.5 btn-gradient rounded-xl font-bold flex items-center justify-center gap-3 text-sm cursor-pointer"
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24">
+                <path fill="currentColor" d="M12.48 10.92v3.28h7.84c-.24 1.84-.908 3.152-1.896 4.136-1.248 1.248-3.224 2.632-7.344 2.632-6.616 0-11.744-5.352-11.744-11.968S4.584 2.36 11.2 2.36c3.576 0 6.16 1.416 8.136 3.296l2.32-2.32C19.216 1.136 15.656 0 11.2 0 5.016 0 0 5.016 0 11.2s5.016 11.2 11.2 11.2c3.336 0 5.88-1.104 7.84-3.152 2.016-2.016 2.648-4.84 2.648-7.12 0-.68-.048-1.32-.144-1.92h-9.064z" />
+              </svg>
+              Continue with Google
+            </button>
+            <div className="flex items-center justify-center gap-3 text-[10px] text-[#5d8272] uppercase tracking-widest font-bold pt-1">
+              <span>AES-256-GCM</span>
+              <span>•</span>
+              <span>Drive Sovereign</span>
             </div>
-          )}
+          </div>
         </div>
 
-        {/* Provider Board */}
-        <div id="provider-board" onClick={() => { setBoard('PROVIDER'); setError(''); }} className={`glass-panel p-6 md:p-8 rounded-[2rem] md:rounded-[2.5rem] cursor-pointer transition-all duration-500 transform ${board === 'PROVIDER' ? 'md:scale-105 border-blue-500/30 shadow-2xl bg-white/5' : 'md:scale-95 opacity-60 hover:opacity-80'}`}>
-          <div className="mb-6 md:mb-8">
-            <div className="w-12 h-12 md:w-16 md:h-16 bg-gradient-to-br from-blue-400/30 via-indigo-500/20 to-purple-500/20 rounded-2xl flex items-center justify-center text-blue-200 mb-4 border border-blue-500/20 shadow-inner">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6 md:w-8 md:h-8">
+        {/* Clinical Node Access */}
+        <div
+          id="provider-board"
+          onClick={() => {
+            setBoard('PROVIDER');
+            setError('');
+          }}
+          className={`glass-panel p-7 md:p-9 rounded-[2rem] cursor-pointer transition-all duration-300 flex flex-col justify-between ${
+            board === 'PROVIDER'
+              ? 'ring-2 ring-emerald-700/50 bg-white/90 shadow-xl'
+              : 'opacity-80 hover:opacity-100'
+          }`}
+        >
+          <div className="mb-6">
+            <div className="w-14 h-14 bg-gradient-to-br from-emerald-800 to-emerald-600 rounded-2xl flex items-center justify-center text-white mb-5 shadow-md">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.7} stroke="currentColor" className="w-7 h-7">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 21h19.5m-18-18v18m10.5-18v18m6-13.5V21M6.75 6.75h.75m-.75 3h.75m-.75 3h.75m3-6h.75m-.75 3h.75m-.75 3h.75M6.75 21v-3.375c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21M3 3h12m-.75 4.5H21m-3.75 3.75h.008v.008h-.008v-.008Zm0 3h.008v.008h-.008v-.008Zm0 3h.008v.008h-.008v-.008Z" />
               </svg>
             </div>
-            <h2 className="text-2xl md:text-3xl font-serif font-bold text-white mb-2">Clinical Node</h2>
-            <p className="text-blue-200/60 text-xs md:text-sm leading-relaxed">Authorized medical personnel only. Request access for new facilities.</p>
+            <h2 className="text-2xl md:text-3xl font-serif font-bold text-[#062b1f] mb-2">Clinical Node</h2>
+            <p className="text-[#335c4b] text-sm leading-relaxed">
+              Verified hospitals &amp; governance portal. Scan a patient&apos;s expiring QR key to establish an audited 24-hour session.
+            </p>
           </div>
 
-          {board === 'PROVIDER' && (
-            <div className="animate-enter">
-              {error && (
-                <div className="mb-4 p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2">
-                  <span className="text-red-400">⚠️</span>
-                  <span className="text-red-300 text-xs font-bold">{error}</span>
+          <div onClick={(e) => e.stopPropagation()}>
+            {board === 'PROVIDER' && error && (
+              <div className="mb-3 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">
+                {error}
+              </div>
+            )}
+            {board === 'PROVIDER' && notice && (
+              <div className="mb-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold">
+                {notice}
+              </div>
+            )}
+
+            <form onSubmit={handleProviderAuth} className="space-y-3">
+              {providerMode === 'REGISTER' && (
+                <div>
+                  <label className="text-[10px] uppercase font-bold text-[#5d8272] pl-1">Institution Name</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="e.g. City General Hospital"
+                    className="w-full mt-1 bg-white/90 border border-emerald-200 rounded-xl px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-200 transition text-sm text-[#062b1f] placeholder-[#7aa08e]"
+                    value={creds.hospitalName}
+                    onChange={(e) => setCreds({ ...creds, hospitalName: e.target.value })}
+                  />
                 </div>
               )}
-
-              <form onSubmit={handleProviderAuth} className="space-y-4">
-                {providerMode === 'REGISTER' && (
-                  <div className="space-y-1 animate-enter">
-                    <label className="text-[10px] uppercase font-bold text-white/40 pl-2">Hospital Name</label>
-                    <input required type="text" placeholder="e.g. City General Hospital" className="w-full bg-black/20 border border-white/10 rounded-xl px-5 py-4 outline-none focus:border-blue-500/50 focus:bg-black/40 transition text-sm text-white placeholder-white/30" value={creds.hospitalName} onChange={e => setCreds({ ...creds, hospitalName: e.target.value })} />
-                  </div>
-                )}
-                <div className="space-y-1">
-                  <label className="text-[10px] uppercase font-bold text-white/40 pl-2">Node Email</label>
-                  <input required type="email" className="w-full bg-black/20 border border-white/10 rounded-xl px-5 py-4 outline-none focus:border-blue-500/50 focus:bg-black/40 transition text-sm text-white placeholder-white/30" value={creds.email} onChange={e => setCreds({ ...creds, email: e.target.value })} />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] uppercase font-bold text-white/40 pl-2">Password</label>
-                  <input required type="password" id="provider-password" className="w-full bg-black/20 border border-white/10 rounded-xl px-5 py-4 outline-none focus:border-blue-500/50 focus:bg-black/40 transition text-sm text-white placeholder-white/30" value={creds.password} onChange={e => setCreds({ ...creds, password: e.target.value })} />
-                </div>
-                <button id="btn-provider-submit" className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-bold uppercase tracking-widest text-xs transform hover:translate-y-[-2px] transition shadow-lg shadow-blue-900/20">
-                  {providerMode === 'LOGIN' ? 'Access Portal' : 'Submit Access Request'}
-                </button>
-              </form>
-
-              <div className="mt-6 text-center border-t border-white/5 pt-4">
-                <button onClick={() => { setProviderMode(providerMode === 'LOGIN' ? 'REGISTER' : 'LOGIN'); setError(''); }} className="text-white/40 text-[10px] font-bold hover:text-white transition uppercase tracking-wider">
-                  {providerMode === 'LOGIN' ? 'New Facility? Request Access' : 'Back to Login'}
-                </button>
+              <div>
+                <label className="text-[10px] uppercase font-bold text-[#5d8272] pl-1">Node Email</label>
+                <input
+                  required
+                  type="email"
+                  placeholder="clinic@hospital.org"
+                  className="w-full mt-1 bg-white/90 border border-emerald-200 rounded-xl px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-200 transition text-sm text-[#062b1f] placeholder-[#7aa08e]"
+                  value={creds.email}
+                  onChange={(e) => setCreds({ ...creds, email: e.target.value })}
+                />
               </div>
+              <div>
+                <label className="text-[10px] uppercase font-bold text-[#5d8272] pl-1">Password</label>
+                <input
+                  required
+                  type="password"
+                  id="provider-password"
+                  placeholder={providerMode === 'REGISTER' ? 'At least 8 characters' : '••••••••'}
+                  className="w-full mt-1 bg-white/90 border border-emerald-200 rounded-xl px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-200 transition text-sm text-[#062b1f] placeholder-[#7aa08e]"
+                  value={creds.password}
+                  onChange={(e) => setCreds({ ...creds, password: e.target.value })}
+                />
+              </div>
+              <button
+                id="btn-provider-submit"
+                type="submit"
+                className="w-full py-3.5 btn-forest rounded-xl font-bold uppercase tracking-widest text-xs cursor-pointer mt-1"
+              >
+                {providerMode === 'LOGIN' ? 'Access Portal' : 'Submit Access Request'}
+              </button>
+            </form>
+
+            <div className="mt-4 text-center pt-3 border-t border-emerald-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setBoard('PROVIDER');
+                  setProviderMode(providerMode === 'LOGIN' ? 'REGISTER' : 'LOGIN');
+                  setError('');
+                  setNotice('');
+                }}
+                className="text-emerald-800/75 text-[11px] font-bold hover:text-emerald-950 transition uppercase tracking-wider cursor-pointer"
+              >
+                {providerMode === 'LOGIN' ? 'New Facility? Request Access' : 'Back to Login'}
+              </button>
             </div>
-          )}
+          </div>
         </div>
-
       </div>
 
-      <div className="fixed bottom-6 text-white/20 text-[10px] uppercase tracking-[0.3em] font-bold">
-        QuRe Health Governance V3.2
-      </div>
+      <footer className="mt-10 text-[#5d8272] text-[10px] uppercase tracking-[0.28em] font-bold">
+        QuRe Health Governance • Zero-Trust RLS &amp; E2EE
+      </footer>
     </div>
   );
 };
