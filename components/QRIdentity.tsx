@@ -7,6 +7,7 @@ interface Props {
   name: string;
   vaultKey: string | null;
   qrIdentifier: string;
+  refreshSignal?: number;
 }
 
 const TTL_SECONDS = 60;
@@ -19,7 +20,7 @@ function formatPairingCode(raw: string): string {
   return clean;
 }
 
-const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier }) => {
+const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier, refreshSignal = 0 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [tokenData, setTokenData] = useState<QrTokenResult | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(TTL_SECONDS);
@@ -55,6 +56,12 @@ const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier }) => {
   useEffect(() => {
     issueToken();
   }, [issueToken]);
+
+  useEffect(() => {
+    if (refreshSignal > 0) {
+      issueToken();
+    }
+  }, [refreshSignal, issueToken]);
 
   useEffect(() => {
     if (!tokenData) return;

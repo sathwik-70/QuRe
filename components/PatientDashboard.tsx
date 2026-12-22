@@ -49,6 +49,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   // Sync state
   const [syncing, setSyncing] = useState(false);
   const [syncCount, setSyncCount] = useState(0);
+  const [qrRefreshSignal, setQrRefreshSignal] = useState(0);
   const syncingIdsRef = useRef<Set<string>>(new Set());
 
   // AI Concierge state
@@ -241,7 +242,14 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'access_logs', filter: `patient_id=eq.${user.id}` },
-        () => loadAccessLogs()
+        (payload) => {
+          loadAccessLogs();
+          if (payload.eventType === 'INSERT') {
+            const newLog = payload.new as AccessLog;
+            setQrRefreshSignal((n) => n + 1);
+            showToast('ok', `QR key used by ${newLog.hospital_name || 'a clinical node'} — rotated to a new key.`);
+          }
+        }
       )
       .subscribe();
 
@@ -586,7 +594,12 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       {view === 'VAULT' && (
         <div className="grid lg:grid-cols-12 gap-7">
           <div className="lg:col-span-4 space-y-6">
-            <QRIdentity name={user.full_name} vaultKey={vaultKey} qrIdentifier={user.qr_identifier} />
+            <QRIdentity
+              name={user.full_name}
+              vaultKey={vaultKey}
+              qrIdentifier={user.qr_identifier}
+              refreshSignal={qrRefreshSignal}
+            />
 
             <div className="glass-panel p-6 rounded-[2rem]">
               <h3 className="text-[#5d8272] text-[10px] uppercase font-bold tracking-[0.2em] mb-3">

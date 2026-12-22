@@ -11,6 +11,7 @@ const ALLOWED_TEXT_TYPES = new Set([
 
 const ALLOWED_TEXT_EXTENSIONS = new Set(['txt', 'csv', 'md', 'json', 'log']);
 const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp']);
+const SUPPORTED_IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']);
 
 function getExtension(name: string): string {
   const idx = name.lastIndexOf('.');
@@ -95,7 +96,7 @@ export const convertToPdf = async (file: File): Promise<File> => {
       : new File([file], `${sanitizeBaseName(file.name)}.pdf`, { type: 'application/pdf' });
   }
 
-  const isImage = SUPPORTED_IMAGE_TYPES.has(file.type);
+  const isImage = SUPPORTED_IMAGE_TYPES.has(file.type) || (!file.type && SUPPORTED_IMAGE_EXTENSIONS.has(ext));
   const isText = ALLOWED_TEXT_TYPES.has(file.type) || ALLOWED_TEXT_EXTENSIONS.has(ext);
 
   if (!isImage && !isText) {
