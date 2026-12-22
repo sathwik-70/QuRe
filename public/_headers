@@ -1,0 +1,7 @@
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' https://aeyzusqaijilvnqtciuf.supabase.co wss://aeyzusqaijilvnqtciuf.supabase.co https://www.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://aeyzusqaijilvnqtciuf.supabase.co; frame-ancestors 'none'

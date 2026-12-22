@@ -1,16 +1,30 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Expose-Headers": "X-QuRe-Encrypted, X-QuRe-Mime",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://qure.netlify.app",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+]);
+
+function buildCorsHeaders(origin: string | null): Record<string, string> {
+  const allowedOrigin = origin && ALLOWED_ORIGINS.has(origin) ? origin : "https://qure.netlify.app";
+  return {
+    "Access-Control-Allow-Origin": allowedOrigin,
+    "Vary": "Origin",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Expose-Headers": "X-QuRe-Encrypted, X-QuRe-Mime",
+    "X-Content-Type-Options": "nosniff",
+  };
+}
 
 const DRIVE_ID_PATTERN = /^[A-Za-z0-9_-]{10,120}$/;
+const MAX_STREAM_BYTES = 26 * 1024 * 1024; // 26 MB safety cap
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req.headers.get("Origin"));
+
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -43,7 +57,6 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 
-    // Uses the caller's JWT so Postgres RLS enforces ownership or an active 24h unrevoked hospital session
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     });
@@ -94,7 +107,21 @@ Deno.serve(async (req: Request) => {
       if (!upstream.ok) continue;
       const contentType = upstream.headers.get("content-type") || "";
       if (contentType.includes("text/html")) continue;
-      fileBytes = await upstream.arrayBuffer();
+      const declaredLen = Number(upstream.headers.get("content-length") || "0");
+      if (declaredLen > MAX_STREAM_BYTES) {
+        return new Response(JSON.stringify({ error: "File exceeds maximum allowed size." }), {
+          status: 413,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const buf = await upstream.arrayBuffer();
+      if (buf.byteLength > MAX_STREAM_BYTES) {
+        return new Response(JSON.stringify({ error: "File exceeds maximum allowed size." }), {
+          status: 413,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      fileBytes = buf;
       break;
     }
 
@@ -110,13 +137,15 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const safeMime = report.mime_type === "application/pdf" ? "application/pdf" : "application/octet-stream";
+
     return new Response(fileBytes, {
       status: 200,
       headers: {
         ...corsHeaders,
         "Content-Type": "application/octet-stream",
         "X-QuRe-Encrypted": report.is_encrypted ? "1" : "0",
-        "X-QuRe-Mime": report.mime_type || "application/pdf",
+        "X-QuRe-Mime": safeMime,
         "Cache-Control": "no-store",
       },
     });

@@ -1,11 +1,22 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://qure.netlify.app",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+]);
+
+function buildCorsHeaders(origin: string | null): Record<string, string> {
+  const allowedOrigin = origin && ALLOWED_ORIGINS.has(origin) ? origin : "https://qure.netlify.app";
+  return {
+    "Access-Control-Allow-Origin": allowedOrigin,
+    "Vary": "Origin",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "X-Content-Type-Options": "nosniff",
+  };
+}
 
 interface HistoryMessage {
   role: "user" | "assistant";
@@ -13,6 +24,8 @@ interface HistoryMessage {
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req.headers.get("Origin"));
+
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -90,7 +103,6 @@ Deno.serve(async (req: Request) => {
         ? `\nUSER-PROVIDED RECORD EXCERPT:\n${payload.noteContext.trim().slice(0, 3000)}`
         : "";
 
-    // Load the authenticated user's own record metadata under RLS (never trusted from client)
     const { data: records } = await userClient
       .from("reports")
       .select("title, category, created_at, is_encrypted")
@@ -120,7 +132,9 @@ GUIDELINES:
 5. Never ask the patient to share sensitive identifiers (SSN, passport, address, passwords).`;
 
     const model = Deno.env.get("OPENROUTER_MODEL") || "google/gemini-2.5-pro";
-    const referer = req.headers.get("origin") || "https://qure.netlify.app";
+    const referer = ALLOWED_ORIGINS.has(req.headers.get("origin") || "")
+      ? req.headers.get("origin")!
+      : "https://qure.netlify.app";
 
     const orRes = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -161,7 +175,7 @@ GUIDELINES:
 
     return new Response(JSON.stringify({ text, model, sources: [] }), {
       status: 200,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+      headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   } catch (err) {
     console.error("ai-concierge error:", err);

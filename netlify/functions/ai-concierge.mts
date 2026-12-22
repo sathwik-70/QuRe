@@ -1,4 +1,14 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const MAX_BODY_BYTES = 64 * 1024;
+
+const SEC_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-store',
+};
+
+function jsonRes(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: SEC_HEADERS });
+}
 
 interface HistoryMessage {
   role: 'user' | 'assistant';
@@ -13,13 +23,18 @@ interface ReportMeta {
 
 export default async (req: Request) => {
   if (req.method !== 'POST') {
-    return Response.json({ error: 'Method not allowed.' }, { status: 405 });
+    return jsonRes({ error: 'Method not allowed.' }, 405);
   }
 
   try {
+    const contentLength = Number(req.headers.get('content-length') || '0');
+    if (contentLength > MAX_BODY_BYTES) {
+      return jsonRes({ error: 'Request payload too large.' }, 413);
+    }
+
     const authHeader = req.headers.get('authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return Response.json({ error: 'Authentication required.' }, { status: 401 });
+      return jsonRes({ error: 'Authentication required.' }, 401);
     }
 
     const supabaseUrl = Netlify.env.get('VITE_SUPABASE_URL') || '';
@@ -30,13 +45,13 @@ export default async (req: Request) => {
     const geminiKey = Netlify.env.get('GEMINI_API_KEY') || '';
 
     if (!supabaseUrl || !supabaseKey) {
-      return Response.json({ error: 'Server Supabase configuration is missing.' }, { status: 500 });
+      return jsonRes({ error: 'Server Supabase configuration is missing.' }, 500);
     }
 
     if (!geminiKey) {
-      return Response.json(
+      return jsonRes(
         { error: 'GEMINI_API_KEY is not configured in Netlify Function secrets.' },
-        { status: 503 }
+        503
       );
     }
 
@@ -48,18 +63,29 @@ export default async (req: Request) => {
       },
     });
     if (!userRes.ok) {
-      return Response.json({ error: 'Invalid or expired session.' }, { status: 401 });
+      return jsonRes({ error: 'Invalid or expired session.' }, 401);
     }
     const user = (await userRes.json()) as { id?: string };
     if (!user?.id) {
-      return Response.json({ error: 'Invalid session identity.' }, { status: 401 });
+      return jsonRes({ error: 'Invalid session identity.' }, 401);
     }
 
-    const payload = await req.json().catch(() => null);
+    const rawBody = await req.text();
+    if (rawBody.length > MAX_BODY_BYTES) {
+      return jsonRes({ error: 'Request payload too large.' }, 413);
+    }
+
+    let payload: any = null;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      return jsonRes({ error: 'Invalid JSON payload.' }, 400);
+    }
+
     const message =
       typeof payload?.message === 'string' ? payload.message.trim().slice(0, 2000) : '';
     if (!message) {
-      return Response.json({ error: 'Message is required.' }, { status: 400 });
+      return jsonRes({ error: 'Message is required.' }, 400);
     }
 
     const rawHistory = Array.isArray(payload?.history) ? payload.history : [];
@@ -169,7 +195,7 @@ GUIDELINES:
           : errStatus === 429
             ? 'The AI service is experiencing high traffic. Please try again in a moment.'
             : `Upstream Gemini error (HTTP ${errStatus}).`;
-      return Response.json({ error: errMsg }, { status: 502 });
+      return jsonRes({ error: errMsg }, 502);
     }
 
     const gemData = await gemRes.json();
@@ -178,13 +204,13 @@ GUIDELINES:
       ? parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('').trim()
       : '';
 
-    return Response.json({
+    return jsonRes({
       text: text || 'I processed your request but received an empty response.',
       model: usedModel,
       sources: [],
     });
   } catch (err) {
     console.error('ai-concierge error:', err);
-    return Response.json({ error: 'Unexpected concierge error.' }, { status: 500 });
+    return jsonRes({ error: 'Unexpected concierge error.' }, 500);
   }
 };

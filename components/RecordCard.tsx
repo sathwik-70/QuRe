@@ -85,11 +85,10 @@ const RecordCard: React.FC<Props> = ({ record, vaultKey, canDownload = true, onD
       }
     }
 
-    const { blob } = await decryptBlobIfNeeded(
-      rawBlob,
-      vaultKey,
-      record.mime_type || 'application/pdf'
-    );
+    // Enforce PDF or opaque binary MIME type to prevent HTML/SVG blob XSS on app origin
+    const safeMimeType =
+      record.mime_type === 'application/pdf' ? 'application/pdf' : 'application/octet-stream';
+    const { blob } = await decryptBlobIfNeeded(rawBlob, vaultKey, safeMimeType);
     return blob;
   };
 
@@ -99,16 +98,18 @@ const RecordCard: React.FC<Props> = ({ record, vaultKey, canDownload = true, onD
     setErrorMsg('');
     try {
       const decrypted = await fetchDecryptedBlob();
+      const canInlinePreview = decrypted.type === 'application/pdf';
       const url = URL.createObjectURL(decrypted);
 
-      if (mode === 'view') {
+      if (mode === 'view' && canInlinePreview) {
         if (previewUrl) URL.revokeObjectURL(previewUrl);
         setPreviewUrl(url);
       } else {
         const a = document.createElement('a');
         a.href = url;
-        const ext = record.file_extension || 'pdf';
-        a.download = `${record.title}.${ext}`;
+        const safeTitle = record.title.replace(/[^\w\-. ]+/g, '_').slice(0, 120) || 'record';
+        const safeExt = (record.file_extension || 'pdf').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'pdf';
+        a.download = `${safeTitle}.${safeExt}`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
