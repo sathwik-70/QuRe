@@ -21,6 +21,12 @@ interface ChatMessage {
   error?: boolean;
 }
 
+const STARTER_PROMPTS = [
+  'What records are currently in my vault?',
+  'What questions should I ask my doctor?',
+  'Explain common CBC blood panel markers',
+];
+
 const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [view, setView] = useState<'VAULT' | 'ACCESS' | 'CONCIERGE'>('VAULT');
   const [records, setRecords] = useState<MedicalRecord[]>([]);
@@ -43,16 +49,25 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [processingStatus, setProcessingStatus] = useState('');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<RecordCategory>(RECORD_CATEGORIES[0]);
+  const [isDragging, setIsDragging] = useState(false);
   const [authError, setAuthError] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Sync state
+  // Sync & QR rotation refs
   const [syncing, setSyncing] = useState(false);
   const [syncCount, setSyncCount] = useState(0);
   const [qrRefreshSignal, setQrRefreshSignal] = useState(0);
   const syncingIdsRef = useRef<Set<string>>(new Set());
   const folderIdRef = useRef<string | null>(user.drive_folder_id || null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // AI Concierge state
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [noteContext, setNoteContext] = useState('');
+  const [showNoteContext, setShowNoteContext] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     folderIdRef.current = folderId;
@@ -64,21 +79,12 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     };
   }, []);
 
-  // AI Concierge state
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState('');
-  const [noteContext, setNoteContext] = useState('');
-  const [showNoteContext, setShowNoteContext] = useState(false);
-  const [thinking, setThinking] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), 4500);
   };
 
-  // Initialize E2EE Vault Key safely (avoid silently replacing a missing key when encrypted records already exist)
   const initializeVaultKey = async (loadedRecords: MedicalRecord[]) => {
     if (!isWebCryptoAvailable()) return;
     const stored = getStoredVaultKey(user.id);
@@ -86,8 +92,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       setVaultKey(stored);
       return;
     }
-    const hasEncrypted = loadedRecords.some((r) => r.is_encrypted);
-    if (hasEncrypted) {
+    if (loadedRecords.some((r) => r.is_encrypted)) {
       setVaultKey(null);
       return;
     }
@@ -102,9 +107,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       .eq('patient_id', user.id)
       .order('accessed_at', { ascending: false })
       .limit(50);
-    if (!error && data) {
-      setAccessLogs(data as AccessLog[]);
-    }
+    if (!error && data) setAccessLogs(data as AccessLog[]);
   };
 
   const syncClinicalUploads = async (pendingRecords: MedicalRecord[]) => {
@@ -162,7 +165,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             console.warn(`Record ${record.id} synced to Drive, but link sharing was blocked by Drive policy.`);
           }
 
-          // CRITICAL: Only remove the Supabase transit copy AFTER the DB update succeeds.
+          // Only remove Supabase transit copy AFTER DB update succeeds.
           const { error: updateError } = await supabase
             .from('reports')
             .update({
@@ -173,16 +176,12 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             .eq('id', record.id)
             .eq('patient_id', user.id);
 
-          if (updateError) {
-            throw new Error(`DB update failed after Drive upload: ${updateError.message}`);
-          }
+          if (updateError) throw new Error(`DB update failed after Drive upload: ${updateError.message}`);
 
           const { error: removeError } = await supabase.storage
             .from('hospital_uploads')
             .remove([record.drive_file_id]);
-          if (removeError) {
-            console.warn('Could not remove transit file after sync:', removeError.message);
-          }
+          if (removeError) console.warn('Could not remove transit file after sync:', removeError.message);
 
           setRecords((prev) =>
             prev.map((r) =>
@@ -227,9 +226,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       await loadAccessLogs();
 
       const pendingSync = list.filter((r) => r.storage_provider === 'SUPABASE');
-      if (pendingSync.length > 0) {
-        syncClinicalUploads(pendingSync);
-      }
+      if (pendingSync.length > 0) syncClinicalUploads(pendingSync);
     };
 
     loadAll();
@@ -243,9 +240,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           if (payload.eventType === 'INSERT') {
             const newRec = payload.new as MedicalRecord;
             setRecords((prev) => (prev.some((r) => r.id === newRec.id) ? prev : [newRec, ...prev]));
-            if (newRec.storage_provider === 'SUPABASE') {
-              syncClinicalUploads([newRec]);
-            }
+            if (newRec.storage_provider === 'SUPABASE') syncClinicalUploads([newRec]);
           } else if (payload.eventType === 'UPDATE') {
             const updated = payload.new as MedicalRecord;
             setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
@@ -293,6 +288,8 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     });
   }, [records, searchQuery, categoryFilter]);
 
+  const encryptedCount = useMemo(() => records.filter((r) => r.is_encrypted).length, [records]);
+
   const activeSessionCount = useMemo(() => {
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
     return accessLogs.filter((l) => !l.revoked_at && new Date(l.accessed_at).getTime() > cutoff).length;
@@ -337,7 +334,6 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         return;
       }
 
-      // Never silently create a second random key when encrypted records already exist on another device.
       if (!vaultKey && records.some((r) => r.is_encrypted)) {
         setPendingFile(null);
         setKeyModalOpen(true);
@@ -366,7 +362,6 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           setAuthError(true);
           return;
         }
-        // Clear cached folder id in case the user deleted "QURE records" in Google Drive
         clearDriveCache();
         setProcessingStatus('Re-linking QuRe Drive folder...');
         activeFolderId = await ensureQuReFolder(session.provider_token);
@@ -396,7 +391,6 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         .single();
 
       if (insertErr) {
-        // Avoid leaving an orphaned encrypted file on Drive if ledger insert fails
         await deleteDriveFile(session.provider_token, uploadRes.fileId).catch(() => {});
         throw insertErr;
       }
@@ -497,10 +491,9 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const sendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!input.trim() || thinking) return;
-    const msg = input.trim();
+  const submitPrompt = async (promptText: string) => {
+    const msg = promptText.trim();
+    if (!msg || thinking) return;
     const history: ChatHistoryItem[] = messages.map((m) => ({ role: m.role, content: m.content }));
     setInput('');
     setThinking(true);
@@ -514,32 +507,44 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     setThinking(false);
   };
 
+  const sendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitPrompt(input);
+  };
+
   const tabIndex = view === 'VAULT' ? 0 : view === 'ACCESS' ? 1 : 2;
   const hasEncryptedWithoutKey = !vaultKey && records.some((r) => r.is_encrypted);
 
   return (
-    <div className="max-w-6xl mx-auto animate-enter px-2 sm:px-4 py-4 md:py-6">
+    <div className="max-w-6xl mx-auto animate-enter px-1 sm:px-3 py-4">
       {toast && (
         <div
-          className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-2xl shadow-lg border text-xs font-bold backdrop-blur-md animate-enter ${
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl border text-xs font-bold backdrop-blur-lg animate-enter flex items-center gap-2 max-w-sm ${
             toast.type === 'ok'
               ? 'bg-emerald-50/95 text-emerald-900 border-emerald-200'
               : 'bg-rose-50/95 text-rose-800 border-rose-200'
           }`}
         >
-          {toast.text}
+          <span className={`w-2 h-2 rounded-full shrink-0 ${toast.type === 'ok' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+          <span>{toast.text}</span>
         </div>
       )}
 
       {/* Header & Tabs */}
-      <header className="mb-8 flex flex-col md:flex-row justify-between items-start md:items-end gap-5">
+      <header className="mb-6 flex flex-col md:flex-row justify-between items-start md:items-end gap-5">
         <div>
-          <h1 className="text-3xl md:text-5xl font-serif font-bold text-gradient tracking-tight">
-            Patient Vault
+          <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-emerald-700 mb-1">
+            Personal Sovereign Vault
+          </p>
+          <h1 className="text-3xl md:text-4xl font-serif font-bold text-gradient tracking-tight">
+            Welcome back, {user.full_name.split(' ')[0]}
           </h1>
-          <div className="flex flex-wrap items-center gap-2 mt-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-800 bg-white/75 border border-emerald-200 px-3 py-1 rounded-full">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <div className="flex flex-wrap items-center gap-2 mt-2.5">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-white/80 border border-emerald-200 px-3 py-1 rounded-full shadow-sm">
+              <svg className="w-3 h-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
               {vaultKey ? 'AES-256-GCM Active' : 'Key Required'}
             </span>
             <button
@@ -547,14 +552,14 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 setKeyNotice('');
                 setKeyModalOpen(true);
               }}
-              className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1 rounded-full transition cursor-pointer"
+              className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 hover:text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1 rounded-full transition cursor-pointer"
             >
               Manage Key
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 bg-white/70 p-1 rounded-2xl border border-emerald-200 backdrop-blur-md shadow-sm relative w-full md:w-[390px]">
+        <div className="grid grid-cols-3 bg-white/80 p-1 rounded-2xl border border-emerald-200 backdrop-blur-md shadow-sm relative w-full md:w-[390px]">
           <div
             className="absolute top-1 bottom-1 w-[calc((100%-8px)/3)] btn-gradient rounded-xl transition-transform duration-300 ease-out"
             style={{ transform: `translateX(${tabIndex * 100}%)`, left: '4px' }}
@@ -563,7 +568,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             id="tab-vault"
             onClick={() => setView('VAULT')}
             className={`relative z-10 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition cursor-pointer ${
-              view === 'VAULT' ? 'text-white' : 'text-[#335c4b] hover:text-[#062b1f]'
+              view === 'VAULT' ? 'text-white' : 'text-[#2e5947] hover:text-[#05281c]'
             }`}
           >
             Vault
@@ -572,7 +577,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             id="tab-access"
             onClick={() => setView('ACCESS')}
             className={`relative z-10 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-1.5 ${
-              view === 'ACCESS' ? 'text-white' : 'text-[#335c4b] hover:text-[#062b1f]'
+              view === 'ACCESS' ? 'text-white' : 'text-[#2e5947] hover:text-[#05281c]'
             }`}
           >
             Access
@@ -590,7 +595,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             id="tab-concierge"
             onClick={() => setView('CONCIERGE')}
             className={`relative z-10 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition cursor-pointer ${
-              view === 'CONCIERGE' ? 'text-white' : 'text-[#335c4b] hover:text-[#062b1f]'
+              view === 'CONCIERGE' ? 'text-white' : 'text-[#2e5947] hover:text-[#05281c]'
             }`}
           >
             Concierge
@@ -598,12 +603,52 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         </div>
       </header>
 
+      {/* Summary KPI Strip */}
+      <div className="grid grid-cols-3 gap-3 sm:gap-4 mb-6">
+        <div className="glass-panel p-4 sm:p-5 rounded-2xl flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-100 to-green-50 border border-emerald-200 text-emerald-800 hidden sm:flex items-center justify-center shrink-0">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+          </div>
+          <div>
+            <p className="text-2xl font-serif font-bold text-[#05281c] leading-none">{records.length}</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#5a8170] mt-1">Records</p>
+          </div>
+        </div>
+        <div className="glass-panel p-4 sm:p-5 rounded-2xl flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-green-100 to-lime-50 border border-emerald-200 text-emerald-800 hidden sm:flex items-center justify-center shrink-0">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+          </div>
+          <div>
+            <p className="text-2xl font-serif font-bold text-[#05281c] leading-none">{encryptedCount}</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#5a8170] mt-1">E2EE Locked</p>
+          </div>
+        </div>
+        <button
+          onClick={() => setView('ACCESS')}
+          className="glass-panel p-4 sm:p-5 rounded-2xl flex items-center gap-3.5 text-left cursor-pointer"
+        >
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-lime-100 to-emerald-50 border border-emerald-200 text-emerald-800 hidden sm:flex items-center justify-center shrink-0">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            </svg>
+          </div>
+          <div>
+            <p className="text-2xl font-serif font-bold text-[#05281c] leading-none">{activeSessionCount}</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#5a8170] mt-1">Active Clinics</p>
+          </div>
+        </button>
+      </div>
+
       {hasEncryptedWithoutKey && (
-        <div className="mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="mb-6 p-4 rounded-2xl bg-amber-50/90 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-sm font-bold text-amber-900">Vault recovery key not found on this device</p>
             <p className="text-xs text-amber-800/80 mt-0.5">
-              Existing encrypted records require your backup key to decrypt or add matching records.
+              Restore your backup key to decrypt existing records or encrypt new uploads with the same key.
             </p>
           </div>
           <button
@@ -616,7 +661,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       )}
 
       {syncing && (
-        <div className="mb-6 p-4 glass-panel rounded-2xl flex items-center justify-between border-emerald-200">
+        <div className="mb-6 p-4 glass-card-static rounded-2xl flex items-center justify-between border-emerald-200">
           <div className="flex items-center gap-3">
             <div className="w-5 h-5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
             <span className="text-emerald-900 text-xs font-bold uppercase tracking-wide">
@@ -631,8 +676,8 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* VAULT VIEW */}
       {view === 'VAULT' && (
-        <div className="grid lg:grid-cols-12 gap-7">
-          <div className="lg:col-span-4 space-y-6">
+        <div className="grid lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-4 space-y-5">
             <QRIdentity
               name={user.full_name}
               vaultKey={vaultKey}
@@ -640,14 +685,33 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               refreshSignal={qrRefreshSignal}
             />
 
-            <div className="glass-panel p-6 rounded-[2rem]">
-              <h3 className="text-[#5d8272] text-[10px] uppercase font-bold tracking-[0.2em] mb-3">
+            <div className="glass-panel p-5 rounded-[2rem]">
+              <h3 className="text-[#5a8170] text-[10px] uppercase font-bold tracking-[0.2em] mb-3 pl-1">
                 Encrypt &amp; Upload
               </h3>
               <label
-                className={`block w-full text-center py-7 px-4 rounded-2xl border-2 border-dashed border-emerald-300/80 bg-white/50 hover:bg-emerald-50/70 hover:border-emerald-500 transition cursor-pointer ${
-                  uploading ? 'opacity-50 pointer-events-none' : ''
-                }`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) {
+                    setPendingFile(file);
+                    setAuthError(false);
+                  }
+                }}
+                className={`block w-full text-center py-7 px-4 rounded-2xl border-2 border-dashed transition cursor-pointer ${
+                  isDragging
+                    ? 'border-emerald-600 bg-emerald-100/70'
+                    : 'border-emerald-300/80 bg-white/55 hover:bg-emerald-50/80 hover:border-emerald-500'
+                } ${uploading ? 'opacity-50 pointer-events-none' : ''}`}
               >
                 <input
                   id="file-upload"
@@ -658,46 +722,67 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   disabled={uploading}
                 />
                 <div className="flex flex-col items-center">
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-100 to-green-50 border border-emerald-200 flex items-center justify-center mb-3">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-100 to-green-50 border border-emerald-200 flex items-center justify-center mb-3 shadow-sm">
                     <svg className="w-6 h-6 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                     </svg>
                   </div>
-                  <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">
-                    {uploading ? processingStatus || 'Processing...' : 'Upload Medical Record'}
+                  <span className="text-xs font-bold text-emerald-900 uppercase tracking-wider">
+                    {uploading ? processingStatus || 'Processing...' : 'Drop or Select Record'}
                   </span>
-                  <span className="text-[10px] text-[#5d8272] mt-1">
-                    PDF, Images, or TXT (max 20 MB)
-                  </span>
+                  <div className="flex flex-wrap justify-center gap-1.5 mt-2.5">
+                    {['PDF', 'PNG/JPG', 'WebP', 'TXT'].map((ext) => (
+                      <span
+                        key={ext}
+                        className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+                      >
+                        {ext}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </label>
             </div>
           </div>
 
           <div className="lg:col-span-8">
-            <div className="glass-panel p-6 md:p-8 rounded-[2rem] min-h-[520px]">
+            <div className="glass-panel p-5 sm:p-7 rounded-[2rem] min-h-[540px]">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
                 <div>
-                  <h3 className="font-serif text-2xl font-bold text-[#062b1f]">Medical Ledger</h3>
-                  <p className="text-xs text-[#5d8272] mt-0.5">
-                    {filteredRecords.length} of {records.length} encrypted records
+                  <h3 className="font-serif text-2xl font-bold text-[#05281c]">Medical Ledger</h3>
+                  <p className="text-xs text-[#5a8170] mt-0.5">
+                    Showing {filteredRecords.length} of {records.length} record{records.length === 1 ? '' : 's'}
                   </p>
                 </div>
-                <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search records..."
-                  className="sm:w-56 bg-white/85 border border-emerald-200 rounded-xl px-4 py-2 text-sm text-[#062b1f] placeholder-[#7aa08e] outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
-                />
+                <div className="relative sm:w-60">
+                  <svg className="w-4 h-4 text-[#5a8170] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
+                  </svg>
+                  <input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search records..."
+                    className="w-full field-input rounded-xl pl-10 pr-8 py-2 text-sm"
+                  />
+                  {searchQuery && (
+                    <button
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5a8170] hover:text-[#05281c] cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 mb-6">
+              <div className="flex flex-wrap gap-2 mb-5">
                 <button
                   onClick={() => setCategoryFilter('ALL')}
                   className={`px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider border transition cursor-pointer ${
                     categoryFilter === 'ALL'
-                      ? 'bg-emerald-700 text-white border-emerald-700'
-                      : 'bg-white/70 text-[#335c4b] border-emerald-200 hover:bg-emerald-50'
+                      ? 'btn-forest border-transparent'
+                      : 'bg-white/75 text-[#2e5947] border-emerald-200 hover:bg-emerald-50'
                   }`}
                 >
                   All
@@ -708,8 +793,8 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     onClick={() => setCategoryFilter(cat)}
                     className={`px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider border transition cursor-pointer ${
                       categoryFilter === cat
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white/70 text-[#335c4b] border-emerald-200 hover:bg-emerald-50'
+                        ? 'btn-forest border-transparent'
+                        : 'bg-white/75 text-[#2e5947] border-emerald-200 hover:bg-emerald-50'
                     }`}
                   >
                     {cat}
@@ -720,12 +805,25 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               <div className="space-y-3">
                 {filteredRecords.length === 0 ? (
                   <div className="text-center py-24 flex flex-col items-center">
-                    <div className="w-16 h-16 bg-emerald-50 border border-emerald-100 rounded-2xl flex items-center justify-center mb-4 text-3xl">
-                      🗂️
+                    <div className="w-16 h-16 bg-emerald-50 border border-emerald-100 rounded-2xl flex items-center justify-center mb-4 text-emerald-600">
+                      <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.6} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+                      </svg>
                     </div>
-                    <p className="text-xs uppercase font-bold tracking-widest text-[#5d8272]">
+                    <p className="text-xs uppercase font-bold tracking-widest text-[#5a8170]">
                       {records.length === 0 ? 'Your vault is empty' : 'No matching records'}
                     </p>
+                    {(searchQuery || categoryFilter !== 'ALL') && (
+                      <button
+                        onClick={() => {
+                          setSearchQuery('');
+                          setCategoryFilter('ALL');
+                        }}
+                        className="mt-3 px-4 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-bold uppercase tracking-wider text-emerald-800 cursor-pointer"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
                   </div>
                 ) : (
                   filteredRecords.map((r) => (
@@ -740,11 +838,11 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* ACCESS & AUDIT VIEW */}
       {view === 'ACCESS' && (
-        <div className="glass-panel p-6 md:p-8 rounded-[2rem] animate-enter">
+        <div className="glass-panel p-5 sm:p-7 rounded-[2rem] animate-enter">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
-              <h3 className="font-serif text-2xl font-bold text-[#062b1f]">Access &amp; Consent Log</h3>
-              <p className="text-xs text-[#5d8272] mt-1">
+              <h3 className="font-serif text-2xl font-bold text-[#05281c]">Access &amp; Consent Log</h3>
+              <p className="text-xs text-[#5a8170] mt-1">
                 Every clinical QR handshake is recorded server-side. Revoke any active 24-hour session instantly.
               </p>
             </div>
@@ -752,14 +850,20 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               onClick={loadAccessLogs}
               className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider cursor-pointer"
             >
-              Refresh
+              Refresh Log
             </button>
           </div>
 
           <div className="space-y-3">
             {accessLogs.length === 0 ? (
-              <div className="text-center py-20 text-[#5d8272] text-sm">
-                No clinical nodes have accessed your vault yet.
+              <div className="text-center py-20 flex flex-col items-center">
+                <div className="w-14 h-14 bg-emerald-50 border border-emerald-100 rounded-2xl flex items-center justify-center mb-3 text-emerald-600">
+                  <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.6} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                  </svg>
+                </div>
+                <p className="text-sm font-semibold text-[#2e5947]">No clinical nodes have accessed your vault yet</p>
+                <p className="text-xs text-[#5a8170] mt-1">Only hospitals scanning your 60s QR key can create a session.</p>
               </div>
             ) : (
               accessLogs.map((log) => {
@@ -768,12 +872,14 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 return (
                   <div
                     key={log.id}
-                    className="glass-btn p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className={`glass-btn p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-l-4 ${
+                      isActive ? 'border-l-emerald-500' : log.revoked_at ? 'border-l-rose-300' : 'border-l-slate-300'
+                    }`}
                   >
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
-                        <p className="font-bold text-sm text-[#062b1f]">{log.hospital_name}</p>
+                        <p className="font-bold text-sm text-[#05281c]">{log.hospital_name}</p>
                         <span
                           className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
                             isActive
@@ -786,7 +892,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                           {isActive ? 'Active Session' : log.revoked_at ? 'Revoked' : 'Expired'}
                         </span>
                       </div>
-                      <p className="text-[11px] font-mono text-[#5d8272] mt-1">
+                      <p className="text-[11px] font-mono text-[#5a8170] mt-1">
                         {new Date(log.accessed_at).toLocaleString()}
                         {log.revoked_at ? ` • Revoked ${new Date(log.revoked_at).toLocaleTimeString()}` : ''}
                       </p>
@@ -809,65 +915,96 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* AI CONCIERGE VIEW */}
       {view === 'CONCIERGE' && (
-        <div className="glass-panel p-0 rounded-[2rem] overflow-hidden flex flex-col h-[72vh] max-w-4xl mx-auto">
-          <div className="bg-gradient-to-r from-emerald-100/80 via-green-50/70 to-lime-50/70 px-6 py-4 border-b border-emerald-200/80 flex justify-between items-center gap-4">
-            <div>
-              <h3 className="font-serif text-xl font-bold text-[#062b1f]">Health Concierge</h3>
-              <p className="text-[10px] text-emerald-800 uppercase font-bold tracking-widest">
-                Server-proxied Gemini 3.5 Flash-Lite
-              </p>
+        <div className="glass-panel rounded-[2rem] overflow-hidden flex flex-col h-[70vh] max-w-4xl mx-auto">
+          <div className="bg-gradient-to-r from-emerald-100/85 via-green-50/75 to-lime-50/75 px-5 sm:px-6 py-4 border-b border-emerald-200/80 flex justify-between items-center gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl btn-gradient flex items-center justify-center shadow-sm">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="font-serif text-xl font-bold text-[#05281c] leading-tight">Health Concierge</h3>
+                <p className="text-[10px] text-emerald-800 uppercase font-bold tracking-widest">
+                  Server-proxied Gemini 3.5 Flash-Lite
+                </p>
+              </div>
             </div>
             <button
               onClick={() => setShowNoteContext((v) => !v)}
-              className="px-3 py-1.5 rounded-full bg-white/80 hover:bg-white border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+              className="px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider cursor-pointer shrink-0"
             >
               {showNoteContext ? 'Hide Excerpt' : '+ Paste Excerpt'}
             </button>
           </div>
 
           {showNoteContext && (
-            <div className="px-6 py-3 bg-emerald-50/70 border-b border-emerald-200/70">
-              <p className="text-[11px] text-[#335c4b] mb-2">
-                Your Drive files stay end-to-end encrypted, so the AI only sees titles &amp; categories unless you paste an excerpt below:
-              </p>
+            <div className="px-5 sm:px-6 py-3 bg-emerald-50/75 border-b border-emerald-200/70">
+              <div className="flex justify-between items-center mb-1.5">
+                <p className="text-[11px] text-[#2e5947]">
+                  Files stay E2EE — paste an excerpt below if you want the AI to explain specific text:
+                </p>
+                <span className="text-[10px] font-mono text-[#5a8170]">{noteContext.length}/3000</span>
+              </div>
               <textarea
                 value={noteContext}
                 onChange={(e) => setNoteContext(e.target.value)}
                 rows={3}
                 maxLength={3000}
-                placeholder="Optional: paste text from a lab report or prescription to ask specific questions..."
-                className="w-full bg-white border border-emerald-200 rounded-xl px-3.5 py-2 text-xs text-[#062b1f] outline-none focus:border-emerald-600"
+                placeholder="Optional: paste text from a lab report or prescription..."
+                className="w-full field-input rounded-xl px-3.5 py-2 text-xs"
               />
             </div>
           )}
 
           <div className="flex-1 overflow-y-auto p-5 md:p-7 space-y-4 custom-scrollbar">
             {messages.length === 0 && (
-              <div className="h-full flex flex-col items-center justify-center text-center space-y-3 py-10">
-                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-100 to-lime-100 border border-emerald-200 flex items-center justify-center text-2xl">
-                  🌿
+              <div className="h-full flex flex-col items-center justify-center text-center py-8">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-100 to-lime-100 border border-emerald-200 flex items-center justify-center text-emerald-700 mb-4 shadow-sm">
+                  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.6} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                  </svg>
                 </div>
-                <p className="text-sm font-semibold text-[#062b1f]">Ask about your health records</p>
-                <p className="text-xs text-[#5d8272] max-w-sm">
-                  Requests are authenticated through a Supabase Edge Function — no API keys ever touch your browser.
+                <p className="font-serif text-xl font-bold text-[#05281c]">Ask about your health records</p>
+                <p className="text-xs text-[#5a8170] max-w-sm mt-1">
+                  Zero API keys touch your browser. Try a quick prompt below:
                 </p>
+                <div className="flex flex-wrap justify-center gap-2 mt-5 max-w-lg">
+                  {STARTER_PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => submitPrompt(prompt)}
+                      className="px-3.5 py-2 rounded-full bg-white/85 hover:bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900 transition cursor-pointer shadow-sm"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
             {messages.map((m, i) => (
-              <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'} animate-enter`}>
+              <div key={i} className={`flex items-end gap-2.5 ${m.role === 'user' ? 'justify-end' : 'justify-start'} animate-enter`}>
+                {m.role === 'assistant' && (
+                  <div className="w-7 h-7 rounded-lg bg-emerald-100 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M5 13l4 4L19 7" />
+                    </svg>
+                  </div>
+                )}
                 <div
-                  className={`max-w-[85%] px-5 py-3.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap shadow-sm ${
+                  className={`max-w-[82%] px-4 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap shadow-sm ${
                     m.role === 'user'
-                      ? 'btn-gradient text-white rounded-tr-sm'
+                      ? 'btn-gradient text-white rounded-br-sm'
                       : m.error
-                        ? 'bg-rose-50 text-rose-800 border border-rose-200 rounded-tl-sm'
-                        : 'bg-white/90 text-[#062b1f] border border-emerald-100 rounded-tl-sm'
+                        ? 'bg-rose-50 text-rose-800 border border-rose-200 rounded-bl-sm'
+                        : 'bg-white/95 text-[#05281c] border border-emerald-100 rounded-bl-sm'
                   }`}
                 >
                   {m.content}
                   {m.model && !m.error && (
-                    <p className="text-[9px] font-mono text-[#5d8272] mt-2 pt-2 border-t border-emerald-100">
+                    <p className="text-[9px] font-mono text-[#5a8170] mt-2 pt-2 border-t border-emerald-100">
                       {m.model}
                     </p>
                   )}
@@ -876,8 +1013,8 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             ))}
 
             {thinking && (
-              <div className="flex justify-start animate-enter">
-                <div className="bg-white/90 border border-emerald-100 px-5 py-3.5 rounded-2xl rounded-tl-sm flex gap-1.5 items-center">
+              <div className="flex justify-start animate-enter pl-9">
+                <div className="bg-white/95 border border-emerald-100 px-5 py-3.5 rounded-2xl rounded-bl-sm flex gap-1.5 items-center shadow-sm">
                   <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" />
                   <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '0.12s' }} />
                   <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '0.24s' }} />
@@ -887,13 +1024,13 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             <div ref={chatEndRef} />
           </div>
 
-          <form onSubmit={sendMessage} className="p-4 bg-white/75 border-t border-emerald-100">
+          <form onSubmit={sendMessage} className="p-4 bg-white/80 border-t border-emerald-100">
             <div className="relative">
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask a question about your records..."
-                className="w-full bg-white border border-emerald-200 rounded-full pl-5 pr-14 py-3.5 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 text-sm text-[#062b1f] placeholder-[#7aa08e]"
+                className="w-full field-input rounded-full pl-5 pr-14 py-3.5 text-sm"
               />
               <button
                 id="btn-send-message"
@@ -913,10 +1050,12 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Upload Classification Modal */}
       {pendingFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/30 backdrop-blur-md p-4 animate-enter">
-          <div className="glass-panel p-7 rounded-[2rem] max-w-sm w-full">
-            <h3 className="font-serif text-2xl font-bold text-[#062b1f] mb-1">Classify Record</h3>
-            <p className="text-[#5d8272] text-xs mb-5 truncate">{pendingFile.name}</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter">
+          <div className="glass-card-static p-7 rounded-[2rem] max-w-sm w-full">
+            <h3 className="font-serif text-2xl font-bold text-[#05281c] mb-1">Classify Record</h3>
+            <p className="text-[#5a8170] text-xs mb-5 truncate">
+              {pendingFile.name} • {(pendingFile.size / 1024).toFixed(0)} KB
+            </p>
 
             {authError ? (
               <div className="space-y-4">
@@ -929,7 +1068,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <div className="flex gap-3">
                   <button
                     onClick={cancelUpload}
-                    className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#335c4b] text-xs font-bold uppercase tracking-wider cursor-pointer"
+                    className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#2e5947] text-xs font-bold uppercase tracking-wider cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -948,24 +1087,32 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <button
                       key={cat}
                       onClick={() => setSelectedCategory(cat)}
-                      className={`text-left px-4 py-2.5 rounded-xl text-sm font-semibold transition border cursor-pointer ${
+                      className={`flex items-center justify-between px-4 py-2.5 rounded-xl text-sm font-semibold transition border cursor-pointer ${
                         selectedCategory === cat
-                          ? 'bg-emerald-100 border-emerald-500 text-[#062b1f]'
-                          : 'bg-white/75 border-emerald-100 text-[#335c4b] hover:bg-emerald-50'
+                          ? 'bg-emerald-100 border-emerald-500 text-[#05281c]'
+                          : 'bg-white/80 border-emerald-100 text-[#2e5947] hover:bg-emerald-50'
                       }`}
                     >
-                      {cat}
+                      <span>{cat}</span>
+                      {selectedCategory === cat && (
+                        <svg className="w-4 h-4 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                        </svg>
+                      )}
                     </button>
                   ))}
                 </div>
                 {processingStatus && (
-                  <p className="text-xs font-semibold text-emerald-700 text-center">{processingStatus}</p>
+                  <p className="text-xs font-semibold text-emerald-800 text-center flex items-center justify-center gap-2">
+                    <span className="w-3.5 h-3.5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                    {processingStatus}
+                  </p>
                 )}
                 <div className="pt-2 flex gap-3">
                   <button
                     onClick={cancelUpload}
                     disabled={uploading}
-                    className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#335c4b] text-xs font-bold uppercase tracking-wider cursor-pointer"
+                    className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#2e5947] text-xs font-bold uppercase tracking-wider cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -989,18 +1136,18 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Vault Recovery Key Modal */}
       {keyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/30 backdrop-blur-md p-4 animate-enter">
-          <div className="glass-panel p-7 rounded-[2rem] max-w-md w-full space-y-5">
-            <div className="flex justify-between items-start">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter">
+          <div className="glass-card-static p-7 rounded-[2rem] max-w-md w-full space-y-5">
+            <div className="flex justify-between items-start gap-3">
               <div>
-                <h3 className="font-serif text-2xl font-bold text-[#062b1f]">Vault Encryption Key</h3>
-                <p className="text-xs text-[#5d8272] mt-1">
-                  AES-256-GCM key stored only in this browser and transferred via physical QR scan.
+                <h3 className="font-serif text-2xl font-bold text-[#05281c]">Vault Encryption Key</h3>
+                <p className="text-xs text-[#5a8170] mt-1">
+                  256-bit AES-GCM key kept strictly in this browser and transferred via physical QR scan.
                 </p>
               </div>
               <button
                 onClick={() => setKeyModalOpen(false)}
-                className="w-8 h-8 rounded-lg bg-white border border-emerald-200 text-[#335c4b] hover:bg-rose-50 cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-white border border-emerald-200 text-[#2e5947] hover:bg-rose-50 hover:text-rose-700 cursor-pointer shrink-0"
               >
                 ✕
               </button>
@@ -1008,7 +1155,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
             {vaultKey && (
               <div className="space-y-2.5">
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl font-mono text-[11px] text-[#062b1f] break-all">
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl font-mono text-[11px] text-[#05281c] break-all">
                   {vaultKey}
                 </div>
                 <div className="flex gap-2">
@@ -1029,14 +1176,14 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             )}
 
             <div className="pt-3 border-t border-emerald-100 space-y-2">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-[#5d8272]">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-[#5a8170]">
                 Restore Key on a New Device
               </label>
               <input
                 value={importKeyInput}
                 onChange={(e) => setImportKeyInput(e.target.value)}
                 placeholder="Paste 256-bit recovery key..."
-                className="w-full bg-white border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-[#062b1f] outline-none focus:border-emerald-600"
+                className="w-full field-input rounded-xl px-3.5 py-2.5 text-xs font-mono"
               />
               <button
                 onClick={handleSaveImportedKey}

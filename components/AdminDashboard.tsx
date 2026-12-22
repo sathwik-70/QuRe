@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { UserProfile, UserRole, AccessLog, HospitalRegistryEntry, AdminStats } from '../types';
 import { supabase } from '../services/supabase';
 
@@ -23,7 +23,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [editForm, setEditForm] = useState({ full_name: '', is_verified: false });
   const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
-  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -46,9 +46,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     ]);
 
     const firstErr = uRes.error || aRes.error || lRes.error || sRes.error;
-    if (firstErr) {
-      notify('err', `Could not refresh console data: ${firstErr.message}`);
-    }
+    if (firstErr) notify('err', `Could not refresh console data: ${firstErr.message}`);
 
     if (uRes.data) setUsers(uRes.data as UserProfile[]);
     if (aRes.data) setAllowlist(aRes.data as HospitalRegistryEntry[]);
@@ -280,6 +278,14 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     [allowlist, users, q]
   );
 
+  const filteredLogs = useMemo(
+    () =>
+      logs.filter(
+        (l) => !q || l.hospital_name.toLowerCase().includes(q) || l.patient_id.toLowerCase().includes(q)
+      ),
+    [logs, q]
+  );
+
   const tabs: { id: typeof view; label: string }[] = [
     { id: 'OVERVIEW', label: 'Overview' },
     { id: 'HOSPITALS', label: 'Nodes' },
@@ -288,32 +294,76 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   ];
   const tabIndex = tabs.findIndex((t) => t.id === view);
 
+  const statCards = [
+    {
+      label: 'Active Nodes',
+      value: stats.active_hospitals,
+      tile: 'from-emerald-100 to-green-50 text-emerald-800',
+      icon: (
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+      ),
+    },
+    {
+      label: 'Patients',
+      value: stats.patients,
+      tile: 'from-green-100 to-lime-50 text-emerald-800',
+      icon: (
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+      ),
+    },
+    {
+      label: 'Pending / Registry',
+      value: stats.pending_hospitals + stats.unclaimed,
+      tile: 'from-amber-100 to-lime-50 text-amber-800',
+      icon: (
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+      ),
+    },
+    {
+      label: 'Ledger Records',
+      value: stats.reports,
+      tile: 'from-teal-100 to-emerald-50 text-teal-800',
+      icon: (
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+      ),
+    },
+    {
+      label: 'Audit Events',
+      value: stats.logs,
+      tile: 'from-lime-100 to-emerald-50 text-emerald-900',
+      icon: (
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+      ),
+    },
+  ];
+
   return (
-    <div className="max-w-7xl mx-auto animate-enter px-2 sm:px-4">
+    <div className="max-w-7xl mx-auto animate-enter px-1 sm:px-3">
       {toast && (
         <div
-          className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-2xl shadow-lg border text-xs font-bold backdrop-blur-md animate-enter ${
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl border text-xs font-bold backdrop-blur-lg animate-enter flex items-center gap-2 max-w-sm ${
             toast.type === 'ok'
               ? 'bg-emerald-50/95 text-emerald-900 border-emerald-200'
               : 'bg-rose-50/95 text-rose-800 border-rose-200'
           }`}
         >
-          {toast.text}
+          <span className={`w-2 h-2 rounded-full shrink-0 ${toast.type === 'ok' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+          <span>{toast.text}</span>
         </div>
       )}
 
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-10 gap-5">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-8 gap-5">
         <div>
-          <h1 className="text-3xl md:text-5xl font-serif font-bold text-gradient mb-1">
-            Governance Console
-          </h1>
-          <p className="text-emerald-800 text-xs font-bold uppercase tracking-[0.2em] flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+          <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-emerald-700 mb-1">
             Network Infrastructure &amp; Audit
           </p>
+          <h1 className="text-3xl md:text-4xl font-serif font-bold text-gradient tracking-tight">
+            Governance Console
+          </h1>
         </div>
 
-        <div className="grid grid-cols-4 bg-white/75 p-1 rounded-2xl border border-emerald-200 backdrop-blur-md shadow-sm w-full md:w-[420px] relative">
+        <div className="grid grid-cols-4 bg-white/80 p-1 rounded-2xl border border-emerald-200 backdrop-blur-md shadow-sm w-full md:w-[420px] relative">
           <div
             className="absolute top-1 bottom-1 w-[calc((100%-8px)/4)] btn-forest rounded-xl transition-transform duration-300 ease-out"
             style={{ transform: `translateX(${tabIndex * 100}%)`, left: '4px' }}
@@ -326,7 +376,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 setSearchQuery('');
               }}
               className={`relative z-10 py-2.5 rounded-xl text-[10px] sm:text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                view === t.id ? 'text-white' : 'text-[#335c4b] hover:text-[#062b1f]'
+                view === t.id ? 'text-white' : 'text-[#2e5947] hover:text-[#05281c]'
               }`}
             >
               {t.label}
@@ -336,80 +386,121 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       </div>
 
       {view === 'OVERVIEW' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5 animate-enter">
-          {[
-            { icon: '🏥', value: stats.active_hospitals, label: 'Active Nodes' },
-            { icon: '👥', value: stats.patients, label: 'Patients' },
-            { icon: '⏳', value: stats.pending_hospitals + stats.unclaimed, label: 'Pending / Registry' },
-            { icon: '📄', value: stats.reports, label: 'Ledger Records' },
-            { icon: '🛡️', value: stats.logs, label: 'Audit Events' },
-          ].map((c) => (
-            <div key={c.label} className="glass-panel p-7 rounded-[1.8rem]">
-              <div className="text-3xl mb-3">{c.icon}</div>
-              <h3 className="text-3xl font-serif font-bold text-[#062b1f]">{c.value}</h3>
-              <p className="text-emerald-800/75 text-[10px] font-bold uppercase tracking-widest mt-1">
-                {c.label}
-              </p>
+        <div className="space-y-6 animate-enter">
+          {stats.pending_hospitals > 0 && (
+            <div className="glass-panel p-5 rounded-2xl border-l-4 border-l-amber-500 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-[#05281c]">
+                  {stats.pending_hospitals} hospital request{stats.pending_hospitals === 1 ? '' : 's'} awaiting approval
+                </p>
+                <p className="text-xs text-[#5a8170] mt-0.5">
+                  Review and authorize verified clinical facilities in the Nodes tab.
+                </p>
+              </div>
+              <button
+                onClick={() => setView('HOSPITALS')}
+                className="px-4 py-2 rounded-xl btn-gradient text-xs font-bold uppercase tracking-wider cursor-pointer shrink-0"
+              >
+                Review Requests
+              </button>
             </div>
-          ))}
+          )}
+
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+            {statCards.map((c) => (
+              <div key={c.label} className="glass-panel p-6 rounded-[1.8rem]">
+                <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${c.tile} border border-emerald-200/70 flex items-center justify-center mb-4 shadow-sm`}>
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    {c.icon}
+                  </svg>
+                </div>
+                <h3 className="text-3xl font-serif font-bold text-[#05281c] leading-none">{c.value}</h3>
+                <p className="text-emerald-800/75 text-[10px] font-bold uppercase tracking-widest mt-1.5">
+                  {c.label}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
       {view === 'HOSPITALS' && (
-        <div className="grid lg:grid-cols-3 gap-7 animate-enter">
+        <div className="grid lg:grid-cols-3 gap-6 animate-enter">
           <div className="lg:col-span-1">
-            <div className="glass-panel p-7 rounded-[2rem] sticky top-24">
-              <h3 className="text-xl font-serif font-bold text-[#062b1f] mb-5">Register Clinical Node</h3>
-              <form onSubmit={registerNode} className="space-y-4">
-                <div>
-                  <label className="text-[10px] uppercase font-bold text-[#5d8272] pl-1">Institution Name</label>
-                  <input
-                    required
-                    value={newHospital.name}
-                    onChange={(e) => setNewHospital({ ...newHospital, name: e.target.value })}
-                    className="w-full mt-1 bg-white border border-emerald-200 rounded-xl px-4 py-3 outline-none focus:border-emerald-600 text-sm text-[#062b1f]"
-                    placeholder="e.g. St. Mary's General"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] uppercase font-bold text-[#5d8272] pl-1">Official Email</label>
-                  <input
-                    required
-                    type="email"
-                    value={newHospital.email}
-                    onChange={(e) => setNewHospital({ ...newHospital, email: e.target.value })}
-                    className="w-full mt-1 bg-white border border-emerald-200 rounded-xl px-4 py-3 outline-none focus:border-emerald-600 text-sm text-[#062b1f]"
-                    placeholder="admin@stmarys.org"
-                  />
-                </div>
-                <button
-                  disabled={loading}
-                  className="w-full py-3.5 btn-gradient rounded-xl font-bold uppercase tracking-widest text-xs cursor-pointer disabled:opacity-50"
-                >
-                  {loading ? 'Processing...' : 'Add to Registry'}
-                </button>
-              </form>
+            <div className="glass-panel rounded-[2rem] sticky top-24 overflow-hidden">
+              <div className="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-green-400 to-lime-300" />
+              <div className="p-6">
+                <h3 className="text-xl font-serif font-bold text-[#05281c] mb-1">Register Clinical Node</h3>
+                <p className="text-xs text-[#5a8170] mb-5">Pre-authorize a facility before they sign up.</p>
+                <form onSubmit={registerNode} className="space-y-4">
+                  <div>
+                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170] pl-1">
+                      Institution Name
+                    </label>
+                    <input
+                      required
+                      value={newHospital.name}
+                      onChange={(e) => setNewHospital({ ...newHospital, name: e.target.value })}
+                      className="w-full mt-1 field-input rounded-xl px-4 py-3 text-sm"
+                      placeholder="e.g. St. Mary's General"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170] pl-1">
+                      Official Email
+                    </label>
+                    <input
+                      required
+                      type="email"
+                      value={newHospital.email}
+                      onChange={(e) => setNewHospital({ ...newHospital, email: e.target.value })}
+                      className="w-full mt-1 field-input rounded-xl px-4 py-3 text-sm"
+                      placeholder="admin@stmarys.org"
+                    />
+                  </div>
+                  <button
+                    disabled={loading}
+                    className="w-full py-3.5 btn-gradient rounded-xl font-bold uppercase tracking-widest text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {loading ? 'Processing...' : 'Add to Registry'}
+                  </button>
+                </form>
+              </div>
             </div>
           </div>
 
-          <div className="lg:col-span-2 space-y-8">
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search hospitals..."
-              className="w-full bg-white/90 border border-emerald-200 rounded-xl px-4 py-2.5 text-sm text-[#062b1f] outline-none focus:border-emerald-600"
-            />
+          <div className="lg:col-span-2 space-y-6">
+            <div className="relative">
+              <svg className="w-4 h-4 text-[#5a8170] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
+              </svg>
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search hospitals or emails..."
+                className="w-full field-input rounded-xl pl-10 pr-8 py-2.5 text-sm"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5a8170] hover:text-[#05281c] cursor-pointer"
+                >
+                  ×
+                </button>
+              )}
+            </div>
 
             {unclaimedNodes.length > 0 && (
               <div className="space-y-3">
-                <h3 className="text-lg font-serif font-bold text-[#062b1f]">
+                <h3 className="text-lg font-serif font-bold text-[#05281c]">
                   Pre-Authorized Registry ({unclaimedNodes.length})
                 </h3>
                 {unclaimedNodes.map((node) => (
                   <div key={node.email} className="glass-panel p-5 rounded-2xl flex justify-between items-center gap-4 border-l-4 border-l-lime-500">
                     <div className="min-w-0">
-                      <h4 className="font-bold text-[#062b1f] truncate">{node.hospital_name}</h4>
-                      <p className="text-xs font-mono text-[#5d8272] truncate">{node.email}</p>
+                      <h4 className="font-bold text-[#05281c] truncate">{node.hospital_name}</h4>
+                      <p className="text-xs font-mono text-[#5a8170] truncate">{node.email}</p>
                     </div>
                     <button
                       onClick={() => deleteRegistryEntry(node.email)}
@@ -424,17 +515,17 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
             {pendingHospitals.length > 0 && (
               <div className="space-y-3">
-                <h3 className="text-lg font-serif font-bold text-[#062b1f]">
+                <h3 className="text-lg font-serif font-bold text-[#05281c]">
                   Pending Requests ({pendingHospitals.length})
                 </h3>
                 {pendingHospitals.map((u) => (
                   <div key={u.id} className="glass-panel p-5 rounded-2xl flex flex-col sm:flex-row justify-between sm:items-center gap-4 border-l-4 border-l-amber-500">
                     <div className="min-w-0">
-                      <h4 className="font-bold text-[#062b1f] truncate">{u.full_name}</h4>
-                      <p className="text-xs font-mono text-[#5d8272] truncate">{u.email}</p>
+                      <h4 className="font-bold text-[#05281c] truncate">{u.full_name}</h4>
+                      <p className="text-xs font-mono text-[#5a8170] truncate">{u.email}</p>
                     </div>
                     <div className="flex gap-2">
-                      <button onClick={() => openEdit(u)} className="px-4 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold uppercase text-[#335c4b] cursor-pointer">
+                      <button onClick={() => openEdit(u)} className="px-4 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold uppercase text-[#2e5947] cursor-pointer">
                         Edit
                       </button>
                       <button onClick={() => verifyHospital(u)} className="px-4 py-2 rounded-xl btn-gradient text-xs font-bold uppercase cursor-pointer">
@@ -450,25 +541,25 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             )}
 
             <div className="space-y-3">
-              <h3 className="text-lg font-serif font-bold text-[#062b1f]">
+              <h3 className="text-lg font-serif font-bold text-[#05281c]">
                 Active Clinical Nodes ({activeHospitals.length})
               </h3>
               {activeHospitals.length === 0 ? (
-                <div className="glass-panel p-8 rounded-2xl text-center text-[#5d8272] text-sm">
+                <div className="glass-panel p-8 rounded-2xl text-center text-[#5a8170] text-sm">
                   No active hospitals yet.
                 </div>
               ) : (
                 activeHospitals.map((u) => (
-                  <div key={u.id} className="glass-panel p-5 rounded-2xl flex flex-col sm:flex-row justify-between sm:items-center gap-3">
+                  <div key={u.id} className="glass-panel p-5 rounded-2xl flex flex-col sm:flex-row justify-between sm:items-center gap-3 border-l-4 border-l-emerald-500">
                     <div className="min-w-0">
-                      <h4 className="font-bold text-[#062b1f] truncate">{u.full_name}</h4>
+                      <h4 className="font-bold text-[#05281c] truncate">{u.full_name}</h4>
                       <p className="text-xs font-mono text-emerald-700 truncate">{u.email}</p>
                     </div>
                     <div className="flex gap-2">
-                      <button onClick={() => openEdit(u)} className="px-4 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold uppercase text-[#335c4b] cursor-pointer">
+                      <button onClick={() => openEdit(u)} className="px-4 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold uppercase text-[#2e5947] cursor-pointer">
                         Edit
                       </button>
-                      <button onClick={() => setDeleteTarget(u)} className="px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold uppercase cursor-pointer">
+                      <button onClick={() => setDeleteTarget(u)} className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white border border-rose-200 text-rose-700 text-xs font-bold uppercase cursor-pointer transition">
                         Revoke
                       </button>
                     </div>
@@ -483,34 +574,48 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       {view === 'PATIENTS' && (
         <div className="animate-enter space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h3 className="text-2xl font-serif font-bold text-[#062b1f]">
+            <h3 className="text-2xl font-serif font-bold text-[#05281c]">
               Registered Patients ({patients.length})
             </h3>
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search patients..."
-              className="sm:w-64 bg-white/90 border border-emerald-200 rounded-xl px-4 py-2 text-sm text-[#062b1f] outline-none focus:border-emerald-600"
-            />
+            <div className="relative sm:w-64">
+              <svg className="w-4 h-4 text-[#5a8170] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
+              </svg>
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search patients..."
+                className="w-full field-input rounded-xl pl-10 pr-8 py-2 text-sm"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5a8170] hover:text-[#05281c] cursor-pointer"
+                >
+                  ×
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
             {patients.map((u) => (
               <div key={u.id} className="glass-panel p-5 rounded-2xl flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-full bg-gradient-to-br from-emerald-100 to-green-50 border border-emerald-200 flex items-center justify-center text-emerald-800 font-serif font-bold shrink-0">
-                    {u.full_name.charAt(0)}
+                  <div className="w-11 h-11 rounded-full bg-gradient-to-br from-emerald-600 to-green-500 text-white flex items-center justify-center font-serif font-bold shrink-0 shadow-sm">
+                    {u.full_name.charAt(0).toUpperCase()}
                   </div>
                   <div className="min-w-0">
-                    <h4 className="font-bold text-[#062b1f] truncate text-sm">{u.full_name}</h4>
-                    <p className="text-xs font-mono text-[#5d8272] truncate">{u.email}</p>
+                    <h4 className="font-bold text-[#05281c] truncate text-sm">{u.full_name}</h4>
+                    <p className="text-xs font-mono text-[#5a8170] truncate">{u.email}</p>
                   </div>
                 </div>
                 <div className="flex gap-1.5 shrink-0">
                   <button onClick={() => openEdit(u)} className="px-2.5 py-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase cursor-pointer">
                     Edit
                   </button>
-                  <button onClick={() => setDeleteTarget(u)} className="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold uppercase cursor-pointer">
+                  <button onClick={() => setDeleteTarget(u)} className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 hover:text-white border border-rose-200 text-rose-700 text-[10px] font-bold uppercase cursor-pointer transition">
                     Del
                   </button>
                 </div>
@@ -522,37 +627,46 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {view === 'LOGS' && (
         <div className="animate-enter space-y-5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-2xl font-serif font-bold text-[#062b1f]">
-              Security Audit Trail <span className="text-sm font-sans font-bold text-emerald-700">({stats.logs} total)</span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h3 className="text-2xl font-serif font-bold text-[#05281c]">
+              Security Audit Trail{' '}
+              <span className="text-sm font-sans font-bold text-emerald-700">({stats.logs} total)</span>
             </h3>
-            <button onClick={refreshAll} className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider cursor-pointer">
-              Refresh
-            </button>
+            <div className="flex gap-2">
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter hospital or ID..."
+                className="sm:w-56 field-input rounded-xl px-3.5 py-2 text-xs"
+              />
+              <button onClick={refreshAll} className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider cursor-pointer shrink-0">
+                Refresh
+              </button>
+            </div>
           </div>
 
           <div className="glass-panel rounded-[2rem] overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-emerald-200/70 bg-emerald-50/70">
+                  <tr className="border-b border-emerald-200/70 bg-emerald-50/75">
                     <th className="p-4 text-[10px] uppercase font-bold text-emerald-900 tracking-wider">Timestamp</th>
                     <th className="p-4 text-[10px] uppercase font-bold text-emerald-900 tracking-wider">Clinical Node</th>
-                    <th className="p-4 text-[10px] uppercase font-bold text-emerald-900 tracking-wider">Patient</th>
+                    <th className="p-4 text-[10px] uppercase font-bold text-emerald-900 tracking-wider">Patient ID</th>
                     <th className="p-4 text-[10px] uppercase font-bold text-emerald-900 tracking-wider">Status</th>
                     <th className="p-4 text-[10px] uppercase font-bold text-emerald-900 tracking-wider">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-emerald-100">
-                  {logs.map((log) => {
+                  {filteredLogs.map((log) => {
                     const isActive =
                       !log.revoked_at && Date.now() - new Date(log.accessed_at).getTime() < 24 * 60 * 60 * 1000;
                     return (
                       <tr key={log.id} className="hover:bg-emerald-50/50 transition">
-                        <td className="p-4 text-xs font-mono text-[#335c4b]">
+                        <td className="p-4 text-xs font-mono text-[#2e5947]">
                           {new Date(log.accessed_at).toLocaleString()}
                         </td>
-                        <td className="p-4 text-sm font-bold text-[#062b1f]">{log.hospital_name}</td>
+                        <td className="p-4 text-sm font-bold text-[#05281c]">{log.hospital_name}</td>
                         <td className="p-4 text-xs font-mono text-emerald-700">{log.patient_id.slice(0, 8)}...</td>
                         <td className="p-4">
                           <span
@@ -582,10 +696,10 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                       </tr>
                     );
                   })}
-                  {logs.length === 0 && (
+                  {filteredLogs.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="p-10 text-center text-[#5d8272] text-sm">
-                        No audit events recorded yet.
+                      <td colSpan={5} className="p-10 text-center text-[#5a8170] text-sm">
+                        No matching audit events found.
                       </td>
                     </tr>
                   )}
@@ -598,22 +712,24 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Edit Modal */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/30 backdrop-blur-md p-4 animate-enter">
-          <div className="glass-panel w-full max-w-md p-7 rounded-[2rem]">
-            <h3 className="font-serif text-2xl font-bold text-[#062b1f]">Edit Account</h3>
-            <p className="text-xs font-mono text-[#5d8272] mt-1 mb-5">{editingUser.email}</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter">
+          <div className="glass-card-static w-full max-w-md p-7 rounded-[2rem]">
+            <h3 className="font-serif text-2xl font-bold text-[#05281c]">Edit Account</h3>
+            <p className="text-xs font-mono text-[#5a8170] mt-1 mb-5">{editingUser.email}</p>
 
             <div className="space-y-4">
               <div>
-                <label className="text-[10px] uppercase font-bold text-[#5d8272]">Full Name</label>
+                <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170]">
+                  Full Name
+                </label>
                 <input
                   value={editForm.full_name}
                   onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })}
-                  className="w-full mt-1 bg-white border border-emerald-200 rounded-xl px-4 py-3 text-sm text-[#062b1f] outline-none focus:border-emerald-600"
+                  className="w-full mt-1 field-input rounded-xl px-4 py-3 text-sm"
                 />
               </div>
-              <div className="flex items-center justify-between bg-white/80 p-3.5 rounded-xl border border-emerald-200">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#335c4b]">Verified Status</span>
+              <div className="flex items-center justify-between bg-white/85 p-3.5 rounded-xl border border-emerald-200">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#2e5947]">Verified Status</span>
                 <button
                   type="button"
                   onClick={() => setEditForm({ ...editForm, is_verified: !editForm.is_verified })}
@@ -629,7 +745,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </button>
               </div>
               <div className="flex gap-3 pt-2">
-                <button onClick={() => setEditingUser(null)} className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#335c4b] font-bold uppercase text-xs cursor-pointer">
+                <button onClick={() => setEditingUser(null)} className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#2e5947] font-bold uppercase text-xs cursor-pointer">
                   Cancel
                 </button>
                 <button onClick={saveEdit} disabled={loading} className="flex-1 py-3 rounded-xl btn-gradient font-bold uppercase text-xs cursor-pointer">
@@ -643,17 +759,19 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/35 backdrop-blur-md p-4 animate-enter">
-          <div className="glass-panel w-full max-w-sm p-7 rounded-[2rem] text-center border-rose-200">
-            <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto mb-4 text-2xl">
-              ⚠️
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/36 backdrop-blur-md p-4 animate-enter">
+          <div className="glass-card-static w-full max-w-sm p-7 rounded-[2rem] text-center border-rose-200">
+            <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto mb-4">
+              <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
             </div>
-            <h3 className="font-serif text-2xl font-bold text-[#062b1f] mb-2">Delete Account?</h3>
-            <p className="text-[#335c4b] text-sm mb-6">
+            <h3 className="font-serif text-2xl font-bold text-[#05281c] mb-2">Delete Account?</h3>
+            <p className="text-[#2e5947] text-sm mb-6">
               Permanently remove <strong>{deleteTarget.full_name}</strong>? This action cannot be undone.
             </p>
             <div className="flex gap-3">
-              <button onClick={() => setDeleteTarget(null)} className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#335c4b] font-bold uppercase text-xs cursor-pointer">
+              <button onClick={() => setDeleteTarget(null)} className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#2e5947] font-bold uppercase text-xs cursor-pointer">
                 Cancel
               </button>
               <button
