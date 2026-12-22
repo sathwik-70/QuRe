@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 import { clearDriveCache } from './services/driveService';
+import { checkLeakedPassword } from './services/passwordSecurity';
 import { UserProfile, UserRole } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
@@ -231,6 +232,14 @@ const App: React.FC = () => {
       if (providerMode === 'REGISTER') {
         if (!creds.hospitalName.trim()) throw new Error('Hospital name is required.');
         if (creds.password.length < 8) throw new Error('Password must be at least 8 characters.');
+
+        // Client-side SHA-1 k-anonymity check (sends only first 5 hex chars to HIBP)
+        const breach = await checkLeakedPassword(creds.password);
+        if (breach.breached) {
+          throw new Error(
+            `This password appeared in ${breach.count.toLocaleString()} known data breaches. Please choose a unique password.`
+          );
+        }
 
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email: creds.email.trim().toLowerCase(),
@@ -624,7 +633,7 @@ const App: React.FC = () => {
                       <svg className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
-                      <span>New clinical nodes remain pending until approved by a QuRe governance administrator.</span>
+                      <span>New clinical nodes remain pending until approved by a QuRe governance administrator. Passwords are screened locally via SHA-1 k-anonymity (only 5 hash characters leave your device).</span>
                     </div>
                     <div>
                       <label htmlFor="provider-hospital-name" className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
