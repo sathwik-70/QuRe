@@ -91,12 +91,17 @@ export const listDriveFiles = async (token: string, folderId: string) => {
   return data.files || [];
 };
 
+export interface DriveUploadResult {
+  fileId: string;
+  shareEnabled: boolean;
+}
+
 export const uploadFile = async (
   token: string,
   folderId: string,
   file: File,
   options: { allowEncryptedProxyShare?: boolean } = {}
-): Promise<string> => {
+): Promise<DriveUploadResult> => {
   let targetFolderId = folderId;
   if (!targetFolderId) {
     targetFolderId = await ensureQuReFolder(token);
@@ -130,6 +135,7 @@ export const uploadFile = async (
     throw new Error('Google Drive did not return a file identifier.');
   }
 
+  let shareEnabled = false;
   // Only grant reader link permission on AES-256-GCM encrypted ciphertext blobs
   // so clinical nodes can stream encrypted bytes via drive-proxy without ever
   // exposing plaintext medical data via a leaked URL.
@@ -142,12 +148,13 @@ export const uploadFile = async (
       },
       body: JSON.stringify({ role: 'reader', type: 'anyone' }),
     });
+    shareEnabled = permRes.ok;
     if (!permRes.ok) {
       console.warn('Could not enable encrypted proxy link sharing:', permRes.status);
     }
   }
 
-  return json.id as string;
+  return { fileId: json.id as string, shareEnabled };
 };
 
 export const downloadFile = async (token: string, fileId: string): Promise<Blob> => {

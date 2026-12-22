@@ -46,6 +46,7 @@ const App: React.FC = () => {
   }, []);
 
   const logout = useCallback(async (reason?: string) => {
+    const prevRole = userRef.current?.role;
     setLoading(true);
     clearDriveCache();
     await supabase.auth.signOut();
@@ -55,7 +56,12 @@ const App: React.FC = () => {
     setCreds({ email: '', password: '', hospitalName: '' });
     setShowIdleWarning(false);
     setNotice('');
-    if (reason) setError(reason);
+    if (reason) {
+      if (prevRole === UserRole.HOSPITAL || prevRole === UserRole.ADMIN) {
+        setBoard('PROVIDER');
+      }
+      setError(reason);
+    }
   }, []);
 
   const syncUser = useCallback(async (authUser: { id: string }) => {
@@ -208,6 +214,7 @@ const App: React.FC = () => {
 
   const handleProviderAuth = async (e: React.FormEvent) => {
     e.preventDefault();
+    setBoard('PROVIDER');
     setLoading(true);
     setError('');
     setNotice('');

@@ -40,11 +40,19 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanActiveRef = useRef(false);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
-    setTimeout(() => setFeedback(null), 5000);
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => setFeedback(null), 5000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!patient) return;
@@ -267,6 +275,8 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (dbError) throw dbError;
 
       setRecords((prev) => [record as MedicalRecord, ...prev]);
+      setCategoryFilter('ALL');
+      setSearchQuery('');
       setPendingFile(null);
       notify(
         'ok',

@@ -22,6 +22,7 @@ function formatPairingCode(raw: string): string {
 
 const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier, refreshSignal = 0 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const issuingRef = useRef(false);
   const [tokenData, setTokenData] = useState<QrTokenResult | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(TTL_SECONDS);
   const [issuing, setIssuing] = useState(false);
@@ -30,6 +31,8 @@ const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier, refreshSign
   const [includeKey, setIncludeKey] = useState(true);
 
   const issueToken = useCallback(async () => {
+    if (issuingRef.current) return;
+    issuingRef.current = true;
     setIssuing(true);
     setError('');
     try {
@@ -47,8 +50,11 @@ const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier, refreshSign
       );
       setSecondsLeft(Math.min(TTL_SECONDS, remaining));
     } catch (err: any) {
+      // Clear stale tokenData so the countdown interval never enters a 1/sec RPC retry storm on error
+      setTokenData(null);
       setError(err?.message || 'Unable to refresh QR key.');
     } finally {
+      issuingRef.current = false;
       setIssuing(false);
     }
   }, []);
@@ -105,7 +111,7 @@ const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier, refreshSign
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard API may be unavailable on non-HTTPS origins
+      setError('Clipboard unavailable — please select and copy the code manually.');
     }
   };
 

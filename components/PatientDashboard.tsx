@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { UserProfile, MedicalRecord, AccessLog, RECORD_CATEGORIES, RecordCategory } from '../types';
 import { supabase } from '../services/supabase';
-import { ensureQuReFolder, uploadFile, deleteDriveFile, DriveAuthError } from '../services/driveService';
+import { ensureQuReFolder, uploadFile, deleteDriveFile, clearDriveCache, DriveAuthError } from '../services/driveService';
 import { chatWithConcierge, ChatHistoryItem } from '../services/aiService';
 import { convertToPdf, SUPPORTED_UPLOAD_ACCEPT } from '../services/pdfUtils';
 import {
@@ -51,6 +51,18 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [syncCount, setSyncCount] = useState(0);
   const [qrRefreshSignal, setQrRefreshSignal] = useState(0);
   const syncingIdsRef = useRef<Set<string>>(new Set());
+  const folderIdRef = useRef<string | null>(user.drive_folder_id || null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    folderIdRef.current = folderId;
+  }, [folderId]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // AI Concierge state
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -62,7 +74,8 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 4500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4500);
   };
 
   // Initialize E2EE Vault Key safely (avoid silently replacing a missing key when encrypted records already exist)
@@ -106,9 +119,10 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     setSyncCount(syncingIdsRef.current.size);
 
     try {
-      let targetFolderId = folderId;
+      let targetFolderId = folderIdRef.current;
       if (!targetFolderId) {
         targetFolderId = await ensureQuReFolder(session.provider_token);
+        folderIdRef.current = targetFolderId;
         setFolderId(targetFolderId);
         const { error: profErr } = await supabase
           .from('profiles')
@@ -138,9 +152,15 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             finalEncrypted = true;
           }
 
-          const newDriveId = await uploadFile(session.provider_token, targetFolderId, fileToUpload, {
-            allowEncryptedProxyShare: finalEncrypted,
-          });
+          const { fileId: newDriveId, shareEnabled } = await uploadFile(
+            session.provider_token,
+            targetFolderId,
+            fileToUpload,
+            { allowEncryptedProxyShare: finalEncrypted }
+          );
+          if (finalEncrypted && !shareEnabled) {
+            console.warn(`Record ${record.id} synced to Drive, but link sharing was blocked by Drive policy.`);
+          }
 
           // CRITICAL: Only remove the Supabase transit copy AFTER the DB update succeeds.
           const { error: updateError } = await supabase
@@ -317,6 +337,14 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         return;
       }
 
+      // Never silently create a second random key when encrypted records already exist on another device.
+      if (!vaultKey && records.some((r) => r.is_encrypted)) {
+        setPendingFile(null);
+        setKeyModalOpen(true);
+        showToast('err', 'Restore your existing Vault Recovery Key before uploading new encrypted records.');
+        return;
+      }
+
       const activeKey = vaultKey || (await getOrCreateVaultKey(user.id));
       if (!vaultKey) setVaultKey(activeKey);
 
@@ -327,10 +355,10 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       const encryptedFile = await encryptFileForVault(pdfFile, activeKey);
 
       setProcessingStatus('Uploading ciphertext to Google Drive...');
-      let activeFolderId = folderId || '';
-      let fileId = '';
+      let activeFolderId = folderIdRef.current || '';
+      let uploadRes: { fileId: string; shareEnabled: boolean };
       try {
-        fileId = await uploadFile(session.provider_token, activeFolderId, encryptedFile, {
+        uploadRes = await uploadFile(session.provider_token, activeFolderId, encryptedFile, {
           allowEncryptedProxyShare: true,
         });
       } catch (err) {
@@ -338,11 +366,14 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           setAuthError(true);
           return;
         }
+        // Clear cached folder id in case the user deleted "QURE records" in Google Drive
+        clearDriveCache();
         setProcessingStatus('Re-linking QuRe Drive folder...');
         activeFolderId = await ensureQuReFolder(session.provider_token);
+        folderIdRef.current = activeFolderId;
         setFolderId(activeFolderId);
         await supabase.from('profiles').update({ drive_folder_id: activeFolderId }).eq('id', user.id);
-        fileId = await uploadFile(session.provider_token, activeFolderId, encryptedFile, {
+        uploadRes = await uploadFile(session.provider_token, activeFolderId, encryptedFile, {
           allowEncryptedProxyShare: true,
         });
       }
@@ -354,7 +385,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           patient_id: user.id,
           title: pendingFile.name.replace(/\.[^/.]+$/, '').trim().slice(0, 200) || 'Medical Record',
           category: selectedCategory,
-          drive_file_id: fileId,
+          drive_file_id: uploadRes.fileId,
           file_extension: 'pdf',
           mime_type: 'application/pdf',
           storage_provider: 'GOOGLE_DRIVE',
@@ -364,14 +395,22 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         .select('*')
         .single();
 
-      if (insertErr) throw insertErr;
+      if (insertErr) {
+        // Avoid leaving an orphaned encrypted file on Drive if ledger insert fails
+        await deleteDriveFile(session.provider_token, uploadRes.fileId).catch(() => {});
+        throw insertErr;
+      }
 
       if (inserted) {
         const rec = inserted as MedicalRecord;
         setRecords((prev) => (prev.some((r) => r.id === rec.id) ? prev : [rec, ...prev]));
       }
       setPendingFile(null);
-      showToast('ok', 'Record encrypted and stored in your Google Drive vault.');
+      if (!uploadRes.shareEnabled) {
+        showToast('err', 'Encrypted file saved in Drive, but clinic proxy sharing was blocked by Drive policy.');
+      } else {
+        showToast('ok', 'Record encrypted and stored in your Google Drive vault.');
+      }
     } catch (err: any) {
       if (err instanceof DriveAuthError) {
         setAuthError(true);

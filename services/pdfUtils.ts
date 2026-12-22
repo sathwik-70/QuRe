@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
+const MAX_TEXT_CHARS = 250_000; // Prevents browser freeze when paginating huge text files into jsPDF
 
 const ALLOWED_TEXT_TYPES = new Set([
   'text/plain',
@@ -127,6 +128,9 @@ export const convertToPdf = async (file: File): Promise<File> => {
       const text = await readFileAsText(file);
       if (text.includes('\u0000')) {
         throw new Error('Binary content detected in text file.');
+      }
+      if (text.length > MAX_TEXT_CHARS) {
+        throw new Error('Text file is too large to convert (max 250,000 characters). Please upload it as a PDF.');
       }
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10);

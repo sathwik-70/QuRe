@@ -23,11 +23,19 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [editForm, setEditForm] = useState({ full_name: '', is_verified: false });
   const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 4500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4500);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const refreshAll = async () => {
     const [uRes, aRes, lRes, sRes] = await Promise.all([
@@ -36,6 +44,11 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       supabase.from('access_logs').select('*').order('accessed_at', { ascending: false }).limit(200),
       supabase.rpc('get_admin_stats'),
     ]);
+
+    const firstErr = uRes.error || aRes.error || lRes.error || sRes.error;
+    if (firstErr) {
+      notify('err', `Could not refresh console data: ${firstErr.message}`);
+    }
 
     if (uRes.data) setUsers(uRes.data as UserProfile[]);
     if (aRes.data) setAllowlist(aRes.data as HospitalRegistryEntry[]);
@@ -55,6 +68,11 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
     setLoading(true);
     try {
+      const existingUser = users.find((u) => u.email.toLowerCase() === email);
+      if (existingUser?.role === UserRole.ADMIN) {
+        throw new Error('That email belongs to an administrator account and cannot be registered as a hospital node.');
+      }
+
       const { error: regError } = await supabase.from('hospital_allowlist').upsert({
         email,
         hospital_name: hospitalName,
@@ -62,7 +80,6 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       });
       if (regError) throw regError;
 
-      const existingUser = users.find((u) => u.email.toLowerCase() === email);
       if (existingUser) {
         const { error: profErr } = await supabase
           .from('profiles')
@@ -137,7 +154,16 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
       if (rpcError) throw rpcError;
 
       if (deleteTarget.role === UserRole.HOSPITAL) {
-        await supabase.from('hospital_allowlist').delete().eq('email', deleteTarget.email.toLowerCase());
+        const { error: allowDelErr } = await supabase
+          .from('hospital_allowlist')
+          .delete()
+          .eq('email', deleteTarget.email.toLowerCase());
+        if (allowDelErr) {
+          notify('err', `User deleted, but allowlist cleanup failed: ${allowDelErr.message}`);
+          await refreshAll();
+          setDeleteTarget(null);
+          return;
+        }
       }
 
       await refreshAll();
@@ -167,24 +193,37 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   const saveEdit = async () => {
     if (!editingUser) return;
+    const trimmedName = editForm.full_name.trim();
+    if (!trimmedName) {
+      notify('err', 'Full name cannot be empty.');
+      return;
+    }
     setLoading(true);
     try {
       const { error } = await supabase
         .from('profiles')
         .update({
-          full_name: editForm.full_name.trim(),
+          full_name: trimmedName,
           is_verified: editForm.is_verified,
         })
         .eq('id', editingUser.id);
       if (error) throw error;
 
       if (editingUser.role === UserRole.HOSPITAL) {
-        const { error: allowErr } = await supabase.from('hospital_allowlist').upsert({
-          email: editingUser.email.toLowerCase(),
-          hospital_name: editForm.full_name.trim(),
-          created_by: user.id,
-        });
-        if (allowErr) console.warn('Allowlist sync warning:', allowErr.message);
+        if (editForm.is_verified) {
+          const { error: allowErr } = await supabase.from('hospital_allowlist').upsert({
+            email: editingUser.email.toLowerCase(),
+            hospital_name: trimmedName,
+            created_by: user.id,
+          });
+          if (allowErr) console.warn('Allowlist sync warning:', allowErr.message);
+        } else {
+          const { error: allowDelErr } = await supabase
+            .from('hospital_allowlist')
+            .delete()
+            .eq('email', editingUser.email.toLowerCase());
+          if (allowDelErr) console.warn('Allowlist removal warning:', allowDelErr.message);
+        }
       }
 
       await refreshAll();

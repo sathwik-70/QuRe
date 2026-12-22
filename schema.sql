@@ -13,7 +13,7 @@ grant usage on schema private to authenticated;
 
 -- Internal admin bootstrap table (never exposed via PostgREST)
 create table if not exists private.bootstrap_admins (
-  email text primary key,
+  email text primary key check (email = lower(email)),
   created_at timestamptz not null default now()
 );
 
@@ -24,7 +24,7 @@ on conflict (email) do nothing;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
-  email text unique not null,
+  email text unique not null check (email = lower(email)),
   full_name text not null,
   role text not null check (role in ('PATIENT', 'HOSPITAL', 'ADMIN')),
   qr_identifier text unique not null,
@@ -35,7 +35,7 @@ create table if not exists public.profiles (
 
 -- Pre-authorized hospital registry
 create table if not exists public.hospital_allowlist (
-  email text primary key,
+  email text primary key check (email = lower(email)),
   hospital_name text not null,
   created_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now()
