@@ -367,7 +367,12 @@ const App: React.FC = () => {
           </main>
 
           {showIdleWarning && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/30 backdrop-blur-md p-4 animate-enter">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Session expiring warning"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/30 backdrop-blur-md p-4 animate-enter"
+            >
               <div className="glass-panel p-8 rounded-[2rem] max-w-sm w-full text-center border-amber-200">
                 <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto mb-5 text-amber-700">
                   <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -420,7 +425,7 @@ const App: React.FC = () => {
           strictly under your key.
         </h1>
         <p className="text-[#2e5947] text-sm md:text-base mt-4 max-w-xl mx-auto leading-relaxed text-balance">
-          Patient-owned Google Drive vault protected with client-side AES-256-GCM encryption and single-use rotating QR handshakes.
+          Patient-owned Google Drive vault protected with client-side <span className="whitespace-nowrap">AES-256-GCM</span> encryption and single-use rotating QR handshakes.
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-2 mt-6">

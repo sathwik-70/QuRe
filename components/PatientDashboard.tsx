@@ -79,6 +79,22 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!keyModalOpen && !pendingFile) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (keyModalOpen) {
+        setKeyModalOpen(false);
+      } else if (pendingFile && !uploading) {
+        setPendingFile(null);
+        setAuthError(false);
+        setProcessingStatus('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [keyModalOpen, pendingFile, uploading]);
+
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -1050,7 +1066,12 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Upload Classification Modal */}
       {pendingFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Classify record upload"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter"
+        >
           <div className="glass-card-static p-7 rounded-[2rem] max-w-sm w-full">
             <h3 className="font-serif text-2xl font-bold text-[#05281c] mb-1">Classify Record</h3>
             <p className="text-[#3e6353] text-xs mb-5 truncate">
@@ -1136,7 +1157,12 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Vault Recovery Key Modal */}
       {keyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Vault encryption key"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter"
+        >
           <div className="glass-card-static p-7 rounded-[2rem] max-w-md w-full space-y-5">
             <div className="flex justify-between items-start gap-3">
               <div>

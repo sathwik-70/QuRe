@@ -103,7 +103,15 @@ Deno.serve(async (req: Request) => {
 
     let fileBytes: ArrayBuffer | null = null;
     for (const url of urls) {
-      const upstream = await fetch(url, { redirect: "follow" });
+      let upstream: Response;
+      try {
+        upstream = await fetch(url, {
+          redirect: "follow",
+          signal: AbortSignal.timeout(15_000),
+        });
+      } catch {
+        continue;
+      }
       if (!upstream.ok) continue;
       const contentType = upstream.headers.get("content-type") || "";
       if (contentType.includes("text/html")) continue;

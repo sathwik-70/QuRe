@@ -1,5 +1,3 @@
-import { jsPDF } from 'jspdf';
-
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
 const MAX_TEXT_CHARS = 250_000; // Prevents browser freeze when paginating huge text files into jsPDF
 
@@ -106,6 +104,8 @@ export const convertToPdf = async (file: File): Promise<File> => {
     );
   }
 
+  // Dynamically load jsPDF only when converting non-PDF images/text so normal dashboard loads stay lightweight.
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();

@@ -2,7 +2,7 @@
 
 **Live Preview:** [https://qure.netlify.app](https://qure.netlify.app)
 
-QuRe is a patient-owned medical vault built with React, Supabase, Google Drive, Web Crypto (`AES-256-GCM`), and OpenRouter. Patients keep encrypted medical records in their personal Google Drive and grant verified hospitals time-limited, revocable access through a **single-use 60-second QR handshake**.
+QuRe is a patient-owned medical vault built with React, Supabase, Google Drive, Web Crypto (`AES-256-GCM`), and Google Gemini (server-side via Netlify Functions). Patients keep encrypted medical records in their personal Google Drive and grant verified hospitals time-limited, revocable access through a **single-use 60-second QR handshake**.
 
 ---
 
@@ -22,7 +22,8 @@ QuRe is a patient-owned medical vault built with React, Supabase, Google Drive, 
   - `supabase/functions/ai-concierge`: Optional fallback proxy if you configure `OPENROUTER_API_KEY` on Supabase Edge Functions for local development.
 - **Light Frosted-Glass Botanical Theme:** Soft mint/alabaster frosted glass surfaces with emerald and forest-green gradients across Patient, Clinical Node, and Admin Governance portals.
 - **Upgrades & Fixes:**
-  - In-app decrypted PDF preview modal (`RecordCard`), search & category filters, Patient **Access & Consent Log** tab with instant session revocation, Vault recovery key backup/restore modal, accurate admin dashboard stats (`get_admin_stats`), safe transit-sync deletion ordering (DB update must succeed before removing Supabase transit file), camera cleanup on cancel/unmount, and strict PDF/image/text upload validation.
+  - In-app decrypted PDF preview modal (`RecordCard`), Escape-to-close accessible dialogs (`role="dialog"` / `aria-modal="true"`), search & category filters, Patient **Access & Consent Log** tab with instant session revocation, Vault recovery key backup/restore modal, accurate admin dashboard stats (`get_admin_stats`), safe transit-sync deletion ordering, camera cleanup on cancel/unmount, strict PDF/image/text upload validation, lazy-loaded `jspdf`, PWA manifest, and Open Graph metadata.
+  - Zero-dependency unit tests (`npm test` via `node --test`) verifying `AES-256-GCM` encryption, integrity protection, key storage, and MIME safety invariants.
   - Removed unused `sharp` dependency and unreferenced `public/demo.webp` (3.5 MB), upgraded `jspdf` and `@supabase/supabase-js`.
 
 ---
@@ -37,8 +38,8 @@ graph TD
     Hospital -->|One-Time Token| Supabase
     Hospital -->|Fetch Ciphertext via JWT| DriveProxy["Edge Function: drive-proxy"]
     DriveProxy -->|Stream Encrypted Bytes| GDrive
-    Patient -->|Authenticated Query| AIConcierge["Edge Function: ai-concierge"]
-    AIConcierge -->|Server Secret| OpenRouter["OpenRouter API"]
+    Patient -->|Authenticated JWT| NetlifyAI["Netlify Function: ai-concierge"]
+    NetlifyAI -->|Server Secret GEMINI_API_KEY| Gemini["Google Gemini API"]
     Hospital -.->|Encrypted Transit Upload| Bucket["Private Storage: hospital_uploads"]
     Bucket -.->|Verified Sync| GDrive
 ```
@@ -51,7 +52,8 @@ graph TD
 - Node.js 18+
 - Supabase project (apply [schema.sql](schema.sql) and deploy Edge Functions in `supabase/functions/`)
 - Google OAuth configured in Supabase Auth with Drive scope (`https://www.googleapis.com/auth/drive.file`)
-- OpenRouter API key stored as a **Supabase Edge Function Secret** (never in client `.env`)
+- Google Gemini API key stored as a **Netlify Functions Secret** (`GEMINI_API_KEY`, never in client `.env`)
+- Optional: OpenRouter API key in **Supabase Edge Function Secrets** only if using local `vite dev` fallback
 
 ### Install & Run
 ```bash
@@ -68,6 +70,7 @@ Set `GEMINI_API_KEY` in **Netlify Site Settings → Environment variables** (use
 ### Scripts
 - `npm run dev` — Start Vite dev server on port 3000
 - `npm run lint` — TypeScript check (`tsc --noEmit`)
+- `npm test` — Run unit tests via Node's built-in test runner (`node --test tests/*.test.ts`)
 - `npm run build` — Production build to `dist/`
 - `npm run preview` — Preview production build
 

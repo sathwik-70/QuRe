@@ -65,6 +65,18 @@ const RecordCard: React.FC<Props> = ({ record, vaultKey, canDownload = true, onD
     };
   }, [previewUrl]);
 
+  useEffect(() => {
+    if (!previewUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        URL.revokeObjectURL(previewUrl);
+        setPreviewUrl(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewUrl]);
+
   const fetchDecryptedBlob = async (): Promise<Blob> => {
     let rawBlob: Blob;
 
@@ -266,7 +278,12 @@ const RecordCard: React.FC<Props> = ({ record, vaultKey, canDownload = true, onD
 
       {/* Decrypted PDF Preview Modal */}
       {previewUrl && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/38 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-enter">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${record.title}`}
+          className="fixed inset-0 z-50 bg-emerald-950/38 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-enter"
+        >
           <div className="glass-card-static w-full max-w-5xl h-[88vh] rounded-[2rem] flex flex-col overflow-hidden border-emerald-200 shadow-2xl">
             <div className="flex items-center justify-between px-5 sm:px-6 py-4 bg-white/90 border-b border-emerald-100 gap-4">
               <div className="flex items-center gap-3 min-w-0">

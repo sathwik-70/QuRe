@@ -49,6 +49,15 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   };
 
   useEffect(() => {
+    if (!scanning) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setScanning(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [scanning]);
+
+  useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
     };
@@ -376,7 +385,12 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Scanner Modal */}
       {scanning && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/90 flex flex-col items-center justify-center backdrop-blur-md p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Scan patient QR key"
+          className="fixed inset-0 z-50 bg-emerald-950/90 flex flex-col items-center justify-center backdrop-blur-md p-4"
+        >
           <div className="relative w-full max-w-4xl h-[70vh] min-h-[380px] bg-black rounded-[2rem] overflow-hidden border border-emerald-300/40 shadow-2xl">
             <video ref={videoRef} className="absolute inset-0 w-full h-full object-cover" playsInline muted autoPlay />
             <canvas ref={canvasRef} className="hidden" />

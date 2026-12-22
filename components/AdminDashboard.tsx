@@ -58,6 +58,18 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     refreshAll();
   }, []);
 
+  useEffect(() => {
+    if (!editingUser && !deleteTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) {
+        setEditingUser(null);
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingUser, deleteTarget, loading]);
+
   const registerNode = async (e: React.FormEvent) => {
     e.preventDefault();
     const email = newHospital.email.toLowerCase().trim();
@@ -712,7 +724,12 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Edit Modal */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Edit account ${editingUser.email}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter"
+        >
           <div className="glass-card-static w-full max-w-md p-7 rounded-[2rem]">
             <h3 className="font-serif text-2xl font-bold text-[#05281c]">Edit Account</h3>
             <p className="text-xs font-mono text-[#3e6353] mt-1 mb-5">{editingUser.email}</p>
@@ -759,7 +776,12 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/36 backdrop-blur-md p-4 animate-enter">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Confirm delete ${deleteTarget.full_name}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/36 backdrop-blur-md p-4 animate-enter"
+        >
           <div className="glass-card-static w-full max-w-sm p-7 rounded-[2rem] text-center border-rose-200">
             <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto mb-4">
               <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">

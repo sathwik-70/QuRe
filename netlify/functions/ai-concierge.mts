@@ -61,6 +61,7 @@ export default async (req: Request) => {
         apikey: supabaseKey,
         Authorization: authHeader,
       },
+      signal: AbortSignal.timeout(8_000),
     });
     if (!userRes.ok) {
       return jsonRes({ error: 'Invalid or expired session.' }, 401);
@@ -117,6 +118,7 @@ export default async (req: Request) => {
           apikey: supabaseKey,
           Authorization: authHeader,
         },
+        signal: AbortSignal.timeout(8_000),
       }
     );
     if (recRes.ok) {
@@ -170,20 +172,29 @@ GUIDELINES:
     let usedModel = primaryModel;
     for (const candidate of candidateModels) {
       usedModel = candidate;
-      const attempt = await fetch(
-        `${GEMINI_API_BASE}/${encodeURIComponent(candidate)}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': geminiKey,
-          },
-          body: reqBody,
+      try {
+        const attempt = await fetch(
+          `${GEMINI_API_BASE}/${encodeURIComponent(candidate)}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': geminiKey,
+            },
+            body: reqBody,
+            signal: AbortSignal.timeout(12_000),
+          }
+        );
+        gemRes = attempt;
+        if (attempt.ok || (attempt.status !== 404 && attempt.status !== 503 && attempt.status !== 429)) {
+          break;
         }
-      );
-      gemRes = attempt;
-      if (attempt.ok || (attempt.status !== 404 && attempt.status !== 503 && attempt.status !== 429)) {
-        break;
+      } catch (fetchErr: any) {
+        if (fetchErr?.name === 'TimeoutError' || fetchErr?.name === 'AbortError') {
+          gemRes = null;
+          continue;
+        }
+        throw fetchErr;
       }
     }
 

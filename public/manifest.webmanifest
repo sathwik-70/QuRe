@@ -1,0 +1,17 @@
+{
+  "name": "QuRe — Sovereign Health Identity",
+  "short_name": "QuRe",
+  "description": "End-to-end encrypted, patient-owned medical vault with single-use rotating QR handshakes.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f2fbf5",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
