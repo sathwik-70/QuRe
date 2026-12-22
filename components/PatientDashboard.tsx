@@ -51,6 +51,8 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [selectedCategory, setSelectedCategory] = useState<RecordCategory>(RECORD_CATEGORIES[0]);
   const [isDragging, setIsDragging] = useState(false);
   const [authError, setAuthError] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<MedicalRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Sync & QR rotation refs
@@ -80,11 +82,13 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   }, []);
 
   useEffect(() => {
-    if (!keyModalOpen && !pendingFile) return;
+    if (!keyModalOpen && !pendingFile && !deleteTarget) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (keyModalOpen) {
         setKeyModalOpen(false);
+      } else if (deleteTarget && !deleting) {
+        setDeleteTarget(null);
       } else if (pendingFile && !uploading) {
         setPendingFile(null);
         setAuthError(false);
@@ -93,7 +97,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [keyModalOpen, pendingFile, uploading]);
+  }, [keyModalOpen, pendingFile, uploading, deleteTarget, deleting]);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -434,29 +438,37 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     }
   };
 
-  const handleDeleteRecord = async (record: MedicalRecord) => {
-    if (!confirm(`Remove "${record.title}" from your QuRe ledger?`)) return;
+  const handleDeleteRecord = (record: MedicalRecord) => {
+    setDeleteTarget(record);
+  };
+
+  const confirmDeleteRecord = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
       const { error: dbErr } = await supabase
         .from('reports')
         .delete()
-        .eq('id', record.id)
+        .eq('id', deleteTarget.id)
         .eq('patient_id', user.id);
       if (dbErr) throw dbErr;
 
-      if (record.storage_provider === 'SUPABASE') {
-        await supabase.storage.from('hospital_uploads').remove([record.drive_file_id]);
+      if (deleteTarget.storage_provider === 'SUPABASE') {
+        await supabase.storage.from('hospital_uploads').remove([deleteTarget.drive_file_id]);
       } else {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.provider_token) {
-          await deleteDriveFile(session.provider_token, record.drive_file_id).catch(() => {});
+          await deleteDriveFile(session.provider_token, deleteTarget.drive_file_id).catch(() => {});
         }
       }
 
-      setRecords((prev) => prev.filter((r) => r.id !== record.id));
+      setRecords((prev) => prev.filter((r) => r.id !== deleteTarget.id));
+      setDeleteTarget(null);
       showToast('ok', 'Record removed.');
     } catch (err: any) {
       showToast('err', err?.message || 'Could not remove record.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -775,6 +787,9 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
                   </svg>
                   <input
+                    id="patient-search-records"
+                    name="searchRecords"
+                    aria-label="Search medical records"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search records..."
@@ -963,6 +978,9 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <span className="text-[10px] font-mono text-[#3e6353]">{noteContext.length}/3000</span>
               </div>
               <textarea
+                id="patient-concierge-excerpt"
+                name="noteContext"
+                aria-label="Optional record excerpt for AI explanation"
                 value={noteContext}
                 onChange={(e) => setNoteContext(e.target.value)}
                 rows={3}
@@ -1043,6 +1061,9 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           <form onSubmit={sendMessage} className="p-4 bg-white/80 border-t border-emerald-100">
             <div className="relative">
               <input
+                id="patient-concierge-input"
+                name="conciergeMessage"
+                aria-label="Ask a question about your records"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask a question about your records..."
@@ -1202,10 +1223,12 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             )}
 
             <div className="pt-3 border-t border-emerald-100 space-y-2">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-[#3e6353]">
+              <label htmlFor="patient-import-vault-key" className="text-[10px] font-bold uppercase tracking-wider text-[#3e6353]">
                 Restore Key on a New Device
               </label>
               <input
+                id="patient-import-vault-key"
+                name="importVaultKey"
                 value={importKeyInput}
                 onChange={(e) => setImportKeyInput(e.target.value)}
                 placeholder="Paste 256-bit recovery key..."
@@ -1219,6 +1242,43 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 Restore Recovery Key
               </button>
               {keyNotice && <p className="text-xs font-semibold text-emerald-800 text-center">{keyNotice}</p>}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Delete Record Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Remove ${deleteTarget.title}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/36 backdrop-blur-md p-4 animate-enter"
+        >
+          <div className="glass-card-static w-full max-w-sm p-7 rounded-[2rem] text-center border-rose-200">
+            <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto mb-4">
+              <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </div>
+            <h3 className="font-serif text-2xl font-bold text-[#05281c] mb-2">Remove Record?</h3>
+            <p className="text-[#2e5947] text-sm mb-6">
+              Permanently remove <strong>{deleteTarget.title}</strong> from your QuRe ledger?
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#2e5947] font-bold uppercase text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDeleteRecord}
+                disabled={deleting}
+                className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold uppercase text-xs cursor-pointer disabled:opacity-50"
+              >
+                {deleting ? 'Removing...' : 'Remove'}
+              </button>
             </div>
           </div>
         </div>

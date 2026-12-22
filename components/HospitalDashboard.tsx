@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import jsQR from 'jsqr';
 import {
   UserProfile,
   PatientSummary,
@@ -105,60 +104,71 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     let cancelled = false;
     scanActiveRef.current = scanning;
 
-    const tick = () => {
+    const startScanner = async () => {
+      // Load jsQR only when the camera scanner is opened so Manual Pairing stays lightweight.
+      const { default: jsQR } = await import('jsqr');
       if (cancelled || !scanActiveRef.current) return;
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (ctx) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const code = jsQR(imageData.data, imageData.width, imageData.height);
-          if (code?.data) {
-            try {
-              const parsed = JSON.parse(code.data);
-              if (typeof parsed.t === 'string' && parsed.t.length >= 10) {
-                scanActiveRef.current = false;
-                if (navigator.vibrate) navigator.vibrate(150);
-                playScanSound();
-                const keyFromQr = typeof parsed.k === 'string' && isValidVaultKey(parsed.k) ? parsed.k : null;
-                resolvePatient(parsed.t, keyFromQr);
-                return;
+
+      const tick = () => {
+        if (cancelled || !scanActiveRef.current) return;
+        const video = videoRef.current;
+        const canvas = canvasRef.current;
+        if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const code = jsQR(imageData.data, imageData.width, imageData.height);
+            if (code?.data) {
+              try {
+                const parsed = JSON.parse(code.data);
+                if (typeof parsed.t === 'string' && parsed.t.length >= 10) {
+                  scanActiveRef.current = false;
+                  if (navigator.vibrate) navigator.vibrate(150);
+                  playScanSound();
+                  const keyFromQr = typeof parsed.k === 'string' && isValidVaultKey(parsed.k) ? parsed.k : null;
+                  resolvePatient(parsed.t, keyFromQr);
+                  return;
+                }
+              } catch {
+                // Ignore non-QuRe QR frames
               }
-            } catch {
-              // Ignore non-QuRe QR frames
             }
           }
         }
+        animationFrame = requestAnimationFrame(tick);
+      };
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        if (cancelled || !scanActiveRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.setAttribute('playsinline', 'true');
+          videoRef.current.play().catch((e) => console.error('Video play error:', e));
+          animationFrame = requestAnimationFrame(tick);
+        }
+      } catch {
+        if (!cancelled) {
+          setScanning(false);
+          notify('err', 'Camera access denied. Use the one-time pairing code instead.');
+        }
       }
-      animationFrame = requestAnimationFrame(tick);
     };
 
     if (scanning) {
-      navigator.mediaDevices
-        .getUserMedia({ video: { facingMode: 'environment' } })
-        .then((stream) => {
-          if (cancelled || !scanActiveRef.current) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          streamRef.current = stream;
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            videoRef.current.setAttribute('playsinline', 'true');
-            videoRef.current.play().catch((e) => console.error('Video play error:', e));
-            animationFrame = requestAnimationFrame(tick);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setScanning(false);
-            notify('err', 'Camera access denied. Use the one-time pairing code instead.');
-          }
-        });
+      startScanner().catch(() => {
+        if (!cancelled) {
+          setScanning(false);
+          notify('err', 'Could not initialize QR scanner module. Use the pairing code instead.');
+        }
+      });
     } else {
       stopCamera();
     }
@@ -462,6 +472,8 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
               <form onSubmit={handleManualSubmit} className="mt-6 space-y-3">
                 <input
+                  id="hospital-manual-code"
+                  name="manualCode"
                   aria-label="Enter one-time pairing code"
                   placeholder="XXXX-XXXX-XXXX"
                   value={manualCode}
@@ -532,6 +544,9 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           {showKeyEntry && !sessionVaultKey && (
             <div className="glass-panel p-4 rounded-2xl flex flex-col sm:flex-row gap-3 items-center border-amber-200">
               <input
+                id="hospital-manual-key"
+                name="manualVaultKey"
+                aria-label="Patient 256-bit Vault Key"
                 value={manualKeyInput}
                 onChange={(e) => setManualKeyInput(e.target.value)}
                 placeholder="Paste patient 256-bit Vault Key (held in RAM only)..."
@@ -556,6 +571,9 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </span>
                 </h3>
                 <input
+                  id="hospital-search-records"
+                  name="searchRecords"
+                  aria-label="Filter patient records"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Filter records..."
@@ -613,10 +631,12 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
 
                 <div>
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
+                  <label htmlFor="hospital-upload-category" className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
                     Category
                   </label>
                   <select
+                    id="hospital-upload-category"
+                    name="uploadCategory"
                     aria-label="Select record category"
                     value={uploadCategory}
                     onChange={(e) => setUploadCategory(e.target.value as RecordCategory)}

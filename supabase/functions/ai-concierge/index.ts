@@ -23,6 +23,8 @@ interface HistoryMessage {
   content: string;
 }
 
+const MAX_BODY_BYTES = 64 * 1024;
+
 Deno.serve(async (req: Request) => {
   const corsHeaders = buildCorsHeaders(req.headers.get("Origin"));
 
@@ -74,7 +76,31 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const payload = await req.json().catch(() => null);
+    const contentLength = Number(req.headers.get("content-length") || "0");
+    if (contentLength > MAX_BODY_BYTES) {
+      return new Response(JSON.stringify({ error: "Request payload too large." }), {
+        status: 413,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const rawBody = await req.text();
+    if (rawBody.length > MAX_BODY_BYTES) {
+      return new Response(JSON.stringify({ error: "Request payload too large." }), {
+        status: 413,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    let payload: any = null;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      return new Response(JSON.stringify({ error: "Invalid JSON payload." }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     const message = typeof payload?.message === "string" ? payload.message.trim().slice(0, 2000) : "";
     if (!message) {
       return new Response(JSON.stringify({ error: "Message is required." }), {
@@ -138,6 +164,7 @@ GUIDELINES:
 
     const orRes = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${openRouterKey}`,
         "HTTP-Referer": referer,

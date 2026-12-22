@@ -23,6 +23,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [editForm, setEditForm] = useState({ full_name: '', is_verified: false });
   const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
+  const [registryDeleteEmail, setRegistryDeleteEmail] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = (type: 'ok' | 'err', text: string) => {
@@ -59,16 +60,17 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
   }, []);
 
   useEffect(() => {
-    if (!editingUser && !deleteTarget) return;
+    if (!editingUser && !deleteTarget && !registryDeleteEmail) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !loading) {
         setEditingUser(null);
         setDeleteTarget(null);
+        setRegistryDeleteEmail(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingUser, deleteTarget, loading]);
+  }, [editingUser, deleteTarget, registryDeleteEmail, loading]);
 
   const registerNode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,13 +141,18 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
     }
   };
 
-  const deleteRegistryEntry = async (email: string) => {
-    if (!confirm(`Remove ${email} from the pre-authorized registry?`)) return;
+  const deleteRegistryEntry = (email: string) => {
+    setRegistryDeleteEmail(email);
+  };
+
+  const confirmDeleteRegistryEntry = async () => {
+    if (!registryDeleteEmail) return;
     setLoading(true);
     try {
-      const { error } = await supabase.from('hospital_allowlist').delete().eq('email', email);
+      const { error } = await supabase.from('hospital_allowlist').delete().eq('email', registryDeleteEmail);
       if (error) throw error;
       await refreshAll();
+      setRegistryDeleteEmail(null);
       notify('ok', 'Registry entry removed.');
     } catch (err: any) {
       notify('err', err?.message || 'Delete failed.');
@@ -446,10 +453,12 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <p className="text-xs text-[#3e6353] mb-5">Pre-authorize a facility before they sign up.</p>
                 <form onSubmit={registerNode} className="space-y-4">
                   <div>
-                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
+                    <label htmlFor="admin-hospital-name" className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
                       Institution Name
                     </label>
                     <input
+                      id="admin-hospital-name"
+                      name="hospitalName"
                       required
                       value={newHospital.name}
                       onChange={(e) => setNewHospital({ ...newHospital, name: e.target.value })}
@@ -458,10 +467,12 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
+                    <label htmlFor="admin-hospital-email" className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
                       Official Email
                     </label>
                     <input
+                      id="admin-hospital-email"
+                      name="hospitalEmail"
                       required
                       type="email"
                       value={newHospital.email}
@@ -487,6 +498,9 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
               </svg>
               <input
+                id="admin-search-nodes"
+                name="searchNodes"
+                aria-label="Search hospitals or emails"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search hospitals or emails..."
@@ -594,6 +608,9 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
               </svg>
               <input
+                id="admin-search-patients"
+                name="searchPatients"
+                aria-label="Search patients"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search patients..."
@@ -646,6 +663,9 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             </h3>
             <div className="flex gap-2">
               <input
+                id="admin-search-logs"
+                name="searchLogs"
+                aria-label="Filter hospital or patient ID"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter hospital or ID..."
@@ -736,10 +756,12 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
             <div className="space-y-4">
               <div>
-                <label className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353]">
+                <label htmlFor="admin-edit-full-name" className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353]">
                   Full Name
                 </label>
                 <input
+                  id="admin-edit-full-name"
+                  name="fullName"
                   value={editForm.full_name}
                   onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })}
                   className="w-full mt-1 field-input rounded-xl px-4 py-3 text-sm"
@@ -802,6 +824,43 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold uppercase text-xs cursor-pointer"
               >
                 {loading ? 'Removing...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Registry Entry Removal Modal */}
+      {registryDeleteEmail && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Remove registry entry ${registryDeleteEmail}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/36 backdrop-blur-md p-4 animate-enter"
+        >
+          <div className="glass-card-static w-full max-w-sm p-7 rounded-[2rem] text-center border-rose-200">
+            <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto mb-4">
+              <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
+            </div>
+            <h3 className="font-serif text-2xl font-bold text-[#05281c] mb-2">Remove Entry?</h3>
+            <p className="text-[#2e5947] text-sm mb-6 break-all">
+              Remove <strong>{registryDeleteEmail}</strong> from the pre-authorized registry?
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setRegistryDeleteEmail(null)}
+                disabled={loading}
+                className="flex-1 py-3 rounded-xl bg-white border border-emerald-200 text-[#2e5947] font-bold uppercase text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDeleteRegistryEntry}
+                disabled={loading}
+                className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold uppercase text-xs cursor-pointer disabled:opacity-50"
+              >
+                {loading ? 'Removing...' : 'Remove'}
               </button>
             </div>
           </div>
