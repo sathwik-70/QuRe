@@ -613,7 +613,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
           <div>
             <p className="text-2xl font-serif font-bold text-[#05281c] leading-none">{records.length}</p>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-[#5a8170] mt-1">Records</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#3e6353] mt-1">Records</p>
           </div>
         </div>
         <div className="glass-panel p-4 sm:p-5 rounded-2xl flex items-center gap-3.5">
@@ -624,7 +624,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
           <div>
             <p className="text-2xl font-serif font-bold text-[#05281c] leading-none">{encryptedCount}</p>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-[#5a8170] mt-1">E2EE Locked</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#3e6353] mt-1">E2EE Locked</p>
           </div>
         </div>
         <button
@@ -638,7 +638,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
           <div>
             <p className="text-2xl font-serif font-bold text-[#05281c] leading-none">{activeSessionCount}</p>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-[#5a8170] mt-1">Active Clinics</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#3e6353] mt-1">Active Clinics</p>
           </div>
         </button>
       </div>
@@ -686,7 +686,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             />
 
             <div className="glass-panel p-5 rounded-[2rem]">
-              <h3 className="text-[#5a8170] text-[10px] uppercase font-bold tracking-[0.2em] mb-3 pl-1">
+              <h3 className="text-[#3e6353] text-[10px] uppercase font-bold tracking-[0.2em] mb-3 pl-1">
                 Encrypt &amp; Upload
               </h3>
               <label
@@ -750,12 +750,12 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
                 <div>
                   <h3 className="font-serif text-2xl font-bold text-[#05281c]">Medical Ledger</h3>
-                  <p className="text-xs text-[#5a8170] mt-0.5">
+                  <p className="text-xs text-[#3e6353] mt-0.5">
                     Showing {filteredRecords.length} of {records.length} record{records.length === 1 ? '' : 's'}
                   </p>
                 </div>
                 <div className="relative sm:w-60">
-                  <svg className="w-4 h-4 text-[#5a8170] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-4 h-4 text-[#3e6353] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
                   </svg>
                   <input
@@ -768,7 +768,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     <button
                       onClick={() => setSearchQuery('')}
                       aria-label="Clear search"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5a8170] hover:text-[#05281c] cursor-pointer"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#3e6353] hover:text-[#05281c] cursor-pointer"
                     >
                       ×
                     </button>
@@ -810,7 +810,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.6} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                       </svg>
                     </div>
-                    <p className="text-xs uppercase font-bold tracking-widest text-[#5a8170]">
+                    <p className="text-xs uppercase font-bold tracking-widest text-[#3e6353]">
                       {records.length === 0 ? 'Your vault is empty' : 'No matching records'}
                     </p>
                     {(searchQuery || categoryFilter !== 'ALL') && (
@@ -842,7 +842,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
               <h3 className="font-serif text-2xl font-bold text-[#05281c]">Access &amp; Consent Log</h3>
-              <p className="text-xs text-[#5a8170] mt-1">
+              <p className="text-xs text-[#3e6353] mt-1">
                 Every clinical QR handshake is recorded server-side. Revoke any active 24-hour session instantly.
               </p>
             </div>
@@ -863,7 +863,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </svg>
                 </div>
                 <p className="text-sm font-semibold text-[#2e5947]">No clinical nodes have accessed your vault yet</p>
-                <p className="text-xs text-[#5a8170] mt-1">Only hospitals scanning your 60s QR key can create a session.</p>
+                <p className="text-xs text-[#3e6353] mt-1">Only hospitals scanning your 60s QR key can create a session.</p>
               </div>
             ) : (
               accessLogs.map((log) => {
@@ -892,7 +892,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                           {isActive ? 'Active Session' : log.revoked_at ? 'Revoked' : 'Expired'}
                         </span>
                       </div>
-                      <p className="text-[11px] font-mono text-[#5a8170] mt-1">
+                      <p className="text-[11px] font-mono text-[#3e6353] mt-1">
                         {new Date(log.accessed_at).toLocaleString()}
                         {log.revoked_at ? ` • Revoked ${new Date(log.revoked_at).toLocaleTimeString()}` : ''}
                       </p>
@@ -944,7 +944,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <p className="text-[11px] text-[#2e5947]">
                   Files stay E2EE — paste an excerpt below if you want the AI to explain specific text:
                 </p>
-                <span className="text-[10px] font-mono text-[#5a8170]">{noteContext.length}/3000</span>
+                <span className="text-[10px] font-mono text-[#3e6353]">{noteContext.length}/3000</span>
               </div>
               <textarea
                 value={noteContext}
@@ -966,7 +966,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </svg>
                 </div>
                 <p className="font-serif text-xl font-bold text-[#05281c]">Ask about your health records</p>
-                <p className="text-xs text-[#5a8170] max-w-sm mt-1">
+                <p className="text-xs text-[#3e6353] max-w-sm mt-1">
                   Zero API keys touch your browser. Try a quick prompt below:
                 </p>
                 <div className="flex flex-wrap justify-center gap-2 mt-5 max-w-lg">
@@ -1004,7 +1004,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 >
                   {m.content}
                   {m.model && !m.error && (
-                    <p className="text-[9px] font-mono text-[#5a8170] mt-2 pt-2 border-t border-emerald-100">
+                    <p className="text-[9px] font-mono text-[#3e6353] mt-2 pt-2 border-t border-emerald-100">
                       {m.model}
                     </p>
                   )}
@@ -1053,7 +1053,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter">
           <div className="glass-card-static p-7 rounded-[2rem] max-w-sm w-full">
             <h3 className="font-serif text-2xl font-bold text-[#05281c] mb-1">Classify Record</h3>
-            <p className="text-[#5a8170] text-xs mb-5 truncate">
+            <p className="text-[#3e6353] text-xs mb-5 truncate">
               {pendingFile.name} • {(pendingFile.size / 1024).toFixed(0)} KB
             </p>
 
@@ -1141,7 +1141,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             <div className="flex justify-between items-start gap-3">
               <div>
                 <h3 className="font-serif text-2xl font-bold text-[#05281c]">Vault Encryption Key</h3>
-                <p className="text-xs text-[#5a8170] mt-1">
+                <p className="text-xs text-[#3e6353] mt-1">
                   256-bit AES-GCM key kept strictly in this browser and transferred via physical QR scan.
                 </p>
               </div>
@@ -1176,7 +1176,7 @@ const PatientDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
             )}
 
             <div className="pt-3 border-t border-emerald-100 space-y-2">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-[#5a8170]">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-[#3e6353]">
                 Restore Key on a New Device
               </label>
               <input

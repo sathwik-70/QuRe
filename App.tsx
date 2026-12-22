@@ -333,7 +333,7 @@ const App: React.FC = () => {
                   </div>
                   <div className="text-left max-w-[180px]">
                     <p className="font-bold text-xs text-[#05281c] truncate leading-tight">{user.full_name}</p>
-                    <p className="text-[10px] text-[#5a8170] truncate leading-tight">{user.email}</p>
+                    <p className="text-[10px] text-[#3e6353] truncate leading-tight">{user.email}</p>
                   </div>
                 </div>
                 <button
@@ -389,7 +389,7 @@ const App: React.FC = () => {
                 </button>
                 <button
                   onClick={() => logout('Signed out by user.')}
-                  className="mt-3 text-[#5a8170] text-[11px] font-bold uppercase tracking-widest hover:text-[#05281c] transition cursor-pointer"
+                  className="mt-3 text-[#3e6353] text-[11px] font-bold uppercase tracking-widest hover:text-[#05281c] transition cursor-pointer"
                 >
                   Log Out Now
                 </button>
@@ -414,12 +414,12 @@ const App: React.FC = () => {
             QuRe • Sovereign Health V4.0
           </span>
         </div>
-        <h1 className="text-4xl sm:text-5xl md:text-6xl font-serif font-bold text-gradient tracking-tight leading-[1.08]">
+        <h1 className="text-4xl sm:text-5xl md:text-6xl font-serif font-bold text-gradient tracking-tight leading-[1.08] text-balance">
           Your medical records,
-          <br />
+          <br className="hidden sm:block" />{' '}
           strictly under your key.
         </h1>
-        <p className="text-[#2e5947] text-sm md:text-base mt-4 max-w-xl mx-auto leading-relaxed">
+        <p className="text-[#2e5947] text-sm md:text-base mt-4 max-w-xl mx-auto leading-relaxed text-balance">
           Patient-owned Google Drive vault protected with client-side AES-256-GCM encryption and single-use rotating QR handshakes.
         </p>
 
@@ -489,7 +489,7 @@ const App: React.FC = () => {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
                       </svg>
                     </span>
-                    <span className="font-medium">{item}</span>
+                    <span className="font-medium leading-snug">{item}</span>
                   </li>
                 ))}
               </ul>
@@ -510,12 +510,12 @@ const App: React.FC = () => {
                 }}
                 className="w-full py-3.5 btn-gradient rounded-xl font-bold flex items-center justify-center gap-3 text-sm cursor-pointer"
               >
-                <svg className="w-5 h-5" viewBox="0 0 24 24">
-                  <path fill="currentColor" d="M12.48 10.92v3.28h7.84c-.24 1.84-.908 3.152-1.896 4.136-1.248 1.248-3.224 2.632-7.344 2.632-6.616 0-11.744-5.352-11.744-11.968S4.584 2.36 11.2 2.36c3.576 0 6.16 1.416 8.136 3.296l2.32-2.32C19.216 1.136 15.656 0 11.2 0 5.016 0 0 5.016 0 11.2s5.016 11.2 11.2 11.2c3.336 0 5.88-1.104 7.84-3.152 2.016-2.016 2.648-4.84 2.648-7.12 0-.68-.048-1.32-.144-1.92h-9.064z" />
+                <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="currentColor" d="M12.24 10.285V14.4h6.806c-.275 1.765-2.056 5.174-6.806 5.174-4.095 0-7.439-3.389-7.439-7.574s3.345-7.574 7.439-7.574c2.33 0 3.891.989 4.785 1.849l3.254-3.138C18.189 1.186 15.479 0 12.24 0c-6.635 0-12 5.365-12 12s5.365 12 12 12c6.926 0 11.52-4.869 11.52-11.726 0-.788-.085-1.39-.189-1.989H12.24z" />
                 </svg>
                 Continue with Google
               </button>
-              <p className="text-center text-[10px] text-[#5a8170] uppercase tracking-widest font-bold">
+              <p className="text-center text-[10px] text-[#3e6353] uppercase tracking-widest font-bold">
                 OAuth Drive Scope • You Own Your Files
               </p>
             </div>
@@ -567,10 +567,10 @@ const App: React.FC = () => {
                     setError('');
                     setNotice('');
                   }}
-                  className={`py-2 rounded-lg text-[11px] font-bold uppercase tracking-wider transition cursor-pointer ${
+                  className={`py-2.5 min-h-[42px] rounded-lg text-[11px] font-bold uppercase tracking-wider transition cursor-pointer ${
                     providerMode === 'LOGIN'
                       ? 'bg-white text-emerald-900 shadow-sm border border-emerald-200/70'
-                      : 'text-[#5a8170] hover:text-[#05281c]'
+                      : 'text-[#3e6353] hover:text-[#05281c]'
                   }`}
                 >
                   Sign In
@@ -583,10 +583,10 @@ const App: React.FC = () => {
                     setError('');
                     setNotice('');
                   }}
-                  className={`py-2 rounded-lg text-[11px] font-bold uppercase tracking-wider transition cursor-pointer ${
+                  className={`py-2.5 min-h-[42px] rounded-lg text-[11px] font-bold uppercase tracking-wider transition cursor-pointer ${
                     providerMode === 'REGISTER'
                       ? 'bg-white text-emerald-900 shadow-sm border border-emerald-200/70'
-                      : 'text-[#5a8170] hover:text-[#05281c]'
+                      : 'text-[#3e6353] hover:text-[#05281c]'
                   }`}
                 >
                   Request Access
@@ -614,25 +614,38 @@ const App: React.FC = () => {
 
               <form onSubmit={handleProviderAuth} className="space-y-3">
                 {providerMode === 'REGISTER' && (
-                  <div>
-                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170] pl-1">
-                      Institution Name
-                    </label>
-                    <input
-                      required
-                      type="text"
-                      placeholder="e.g. City General Hospital"
-                      className="w-full mt-1 field-input rounded-xl px-4 py-3 text-sm"
-                      value={creds.hospitalName}
-                      onChange={(e) => setCreds({ ...creds, hospitalName: e.target.value })}
-                    />
-                  </div>
+                  <>
+                    <div className="p-2.5 bg-emerald-50/90 border border-emerald-200/80 rounded-xl text-emerald-900 text-[11px] font-medium flex items-start gap-2">
+                      <svg className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <span>New clinical nodes remain pending until approved by a QuRe governance administrator.</span>
+                    </div>
+                    <div>
+                      <label htmlFor="provider-hospital-name" className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
+                        Institution Name
+                      </label>
+                      <input
+                        id="provider-hospital-name"
+                        name="hospitalName"
+                        required
+                        type="text"
+                        autoComplete="organization"
+                        placeholder="e.g. City General Hospital"
+                        className="w-full mt-1 field-input rounded-xl px-4 py-3 text-sm"
+                        value={creds.hospitalName}
+                        onChange={(e) => setCreds({ ...creds, hospitalName: e.target.value })}
+                      />
+                    </div>
+                  </>
                 )}
                 <div>
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170] pl-1">
+                  <label htmlFor="provider-email" className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
                     Email Address
                   </label>
                   <input
+                    id="provider-email"
+                    name="email"
                     required
                     type="email"
                     autoComplete="email"
@@ -643,12 +656,13 @@ const App: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170] pl-1">
+                  <label htmlFor="provider-password" className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
                     Password
                   </label>
                   <div className="relative mt-1">
                     <input
                       required
+                      name="password"
                       type={showPassword ? 'text' : 'password'}
                       id="provider-password"
                       autoComplete={providerMode === 'LOGIN' ? 'current-password' : 'new-password'}
@@ -661,7 +675,7 @@ const App: React.FC = () => {
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5a8170] hover:text-emerald-800 p-1 cursor-pointer"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#3e6353] hover:text-emerald-800 p-1 cursor-pointer"
                     >
                       {showPassword ? (
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -689,9 +703,9 @@ const App: React.FC = () => {
         </div>
       </div>
 
-      <footer className="mt-10 flex flex-wrap items-center justify-center gap-3 text-[#5a8170] text-[10px] uppercase tracking-[0.24em] font-bold">
+      <footer className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-3 text-center text-[#3e6353] text-[10px] uppercase tracking-[0.24em] font-bold">
         <span>QuRe Health Governance V4.0</span>
-        <span className="text-emerald-400">•</span>
+        <span className="hidden sm:inline text-emerald-500">•</span>
         <span>Zero-Trust RLS &amp; Client-Side E2EE</span>
       </footer>
     </div>

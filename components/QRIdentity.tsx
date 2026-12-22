@@ -169,7 +169,7 @@ const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier, refreshSign
         {/* Countdown Bar */}
         <div className="w-full mt-5">
           <div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-wider mb-1.5">
-            <span className="text-[#5a8170]">Auto-rotates &amp; burns on scan</span>
+            <span className="text-[#3e6353]">Auto-rotates &amp; burns on scan</span>
             <span className={`font-mono ${secondsLeft <= 12 ? 'text-amber-700' : 'text-emerald-700'}`}>
               {secondsLeft}s
             </span>
@@ -229,7 +229,7 @@ const QRIdentity: React.FC<Props> = ({ name, vaultKey, qrIdentifier, refreshSign
 
         <div className="mt-5 pt-4 border-t border-emerald-100 w-full">
           <h4 className="font-serif text-xl font-bold text-[#05281c] tracking-tight truncate">{name}</h4>
-          <p className="text-[10px] font-mono text-[#5a8170] uppercase tracking-widest mt-1 truncate">
+          <p className="text-[10px] font-mono text-[#3e6353] uppercase tracking-widest mt-1 truncate">
             {qrIdentifier}
           </p>
         </div>

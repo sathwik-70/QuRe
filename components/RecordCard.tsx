@@ -176,7 +176,7 @@ const RecordCard: React.FC<Props> = ({ record, vaultKey, canDownload = true, onD
                 <span className={`text-[9px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-full border ${badgeStyle}`}>
                   {record.category}
                 </span>
-                <span className="text-[10px] text-[#5a8170] font-mono">{dateStr}</span>
+                <span className="text-[10px] text-[#3e6353] font-mono">{dateStr}</span>
                 {record.is_encrypted ? (
                   <span
                     title="End-to-end encrypted with AES-256-GCM"

@@ -324,7 +324,7 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900">
                 2. In Review
               </div>
-              <div className="p-3 rounded-xl bg-white/70 border border-emerald-100 text-[#7aa08e]">
+              <div className="p-3 rounded-xl bg-white/70 border border-emerald-100 text-[#567a69]">
                 3. Activated
               </div>
             </div>
@@ -580,7 +580,7 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <RecordCard key={r.id} record={r} vaultKey={sessionVaultKey} canDownload={true} />
                 ))}
                 {filteredRecords.length === 0 && (
-                  <div className="col-span-full text-center py-20 text-[#5a8170] uppercase tracking-widest text-xs font-bold">
+                  <div className="col-span-full text-center py-20 text-[#3e6353] uppercase tracking-widest text-xs font-bold">
                     No records found
                   </div>
                 )}
@@ -591,7 +591,7 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               <div className="glass-panel p-6 rounded-[2rem] sticky top-24 space-y-5">
                 <div>
                   <h3 className="font-serif text-xl font-bold text-[#05281c]">Upload Record</h3>
-                  <p className="text-[11px] text-[#5a8170] mt-0.5">
+                  <p className="text-[11px] text-[#3e6353] mt-0.5">
                     {sessionVaultKey
                       ? 'Will encrypt with patient RAM key before upload'
                       : 'Will queue for encryption on patient Drive sync'}
@@ -599,7 +599,7 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
 
                 <div>
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170] pl-1">
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
                     Category
                   </label>
                   <select
@@ -651,7 +651,7 @@ const HospitalDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                         </svg>
                       </div>
                       <p className="text-emerald-900 font-bold text-sm">Ready to Upload</p>
-                      <p className="text-[11px] text-[#5a8170] truncate mt-1">
+                      <p className="text-[11px] text-[#3e6353] truncate mt-1">
                         {pendingFile.name} • {(pendingFile.size / 1024).toFixed(0)} KB
                       </p>
                     </div>

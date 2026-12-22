@@ -393,7 +393,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <p className="text-sm font-bold text-[#05281c]">
                   {stats.pending_hospitals} hospital request{stats.pending_hospitals === 1 ? '' : 's'} awaiting approval
                 </p>
-                <p className="text-xs text-[#5a8170] mt-0.5">
+                <p className="text-xs text-[#3e6353] mt-0.5">
                   Review and authorize verified clinical facilities in the Nodes tab.
                 </p>
               </div>
@@ -431,10 +431,10 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               <div className="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-green-400 to-lime-300" />
               <div className="p-6">
                 <h3 className="text-xl font-serif font-bold text-[#05281c] mb-1">Register Clinical Node</h3>
-                <p className="text-xs text-[#5a8170] mb-5">Pre-authorize a facility before they sign up.</p>
+                <p className="text-xs text-[#3e6353] mb-5">Pre-authorize a facility before they sign up.</p>
                 <form onSubmit={registerNode} className="space-y-4">
                   <div>
-                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170] pl-1">
+                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
                       Institution Name
                     </label>
                     <input
@@ -446,7 +446,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170] pl-1">
+                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353] pl-1">
                       Official Email
                     </label>
                     <input
@@ -471,7 +471,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
           <div className="lg:col-span-2 space-y-6">
             <div className="relative">
-              <svg className="w-4 h-4 text-[#5a8170] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-4 h-4 text-[#3e6353] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
               </svg>
               <input
@@ -484,7 +484,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <button
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5a8170] hover:text-[#05281c] cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#3e6353] hover:text-[#05281c] cursor-pointer"
                 >
                   ×
                 </button>
@@ -500,7 +500,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <div key={node.email} className="glass-panel p-5 rounded-2xl flex justify-between items-center gap-4 border-l-4 border-l-lime-500">
                     <div className="min-w-0">
                       <h4 className="font-bold text-[#05281c] truncate">{node.hospital_name}</h4>
-                      <p className="text-xs font-mono text-[#5a8170] truncate">{node.email}</p>
+                      <p className="text-xs font-mono text-[#3e6353] truncate">{node.email}</p>
                     </div>
                     <button
                       onClick={() => deleteRegistryEntry(node.email)}
@@ -522,7 +522,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   <div key={u.id} className="glass-panel p-5 rounded-2xl flex flex-col sm:flex-row justify-between sm:items-center gap-4 border-l-4 border-l-amber-500">
                     <div className="min-w-0">
                       <h4 className="font-bold text-[#05281c] truncate">{u.full_name}</h4>
-                      <p className="text-xs font-mono text-[#5a8170] truncate">{u.email}</p>
+                      <p className="text-xs font-mono text-[#3e6353] truncate">{u.email}</p>
                     </div>
                     <div className="flex gap-2">
                       <button onClick={() => openEdit(u)} className="px-4 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold uppercase text-[#2e5947] cursor-pointer">
@@ -545,7 +545,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 Active Clinical Nodes ({activeHospitals.length})
               </h3>
               {activeHospitals.length === 0 ? (
-                <div className="glass-panel p-8 rounded-2xl text-center text-[#5a8170] text-sm">
+                <div className="glass-panel p-8 rounded-2xl text-center text-[#3e6353] text-sm">
                   No active hospitals yet.
                 </div>
               ) : (
@@ -578,7 +578,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
               Registered Patients ({patients.length})
             </h3>
             <div className="relative sm:w-64">
-              <svg className="w-4 h-4 text-[#5a8170] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-4 h-4 text-[#3e6353] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.5 5.5a7.5 7.5 0 0011.15 11.15z" />
               </svg>
               <input
@@ -591,7 +591,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                 <button
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5a8170] hover:text-[#05281c] cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#3e6353] hover:text-[#05281c] cursor-pointer"
                 >
                   ×
                 </button>
@@ -608,7 +608,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   </div>
                   <div className="min-w-0">
                     <h4 className="font-bold text-[#05281c] truncate text-sm">{u.full_name}</h4>
-                    <p className="text-xs font-mono text-[#5a8170] truncate">{u.email}</p>
+                    <p className="text-xs font-mono text-[#3e6353] truncate">{u.email}</p>
                   </div>
                 </div>
                 <div className="flex gap-1.5 shrink-0">
@@ -690,7 +690,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                               Revoke
                             </button>
                           ) : (
-                            <span className="text-[10px] text-[#7aa08e]">—</span>
+                            <span className="text-[10px] text-[#567a69]">—</span>
                           )}
                         </td>
                       </tr>
@@ -698,7 +698,7 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
                   })}
                   {filteredLogs.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="p-10 text-center text-[#5a8170] text-sm">
+                      <td colSpan={5} className="p-10 text-center text-[#3e6353] text-sm">
                         No matching audit events found.
                       </td>
                     </tr>
@@ -715,11 +715,11 @@ const AdminDashboard: React.FC<{ user: UserProfile }> = ({ user }) => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/32 backdrop-blur-md p-4 animate-enter">
           <div className="glass-card-static w-full max-w-md p-7 rounded-[2rem]">
             <h3 className="font-serif text-2xl font-bold text-[#05281c]">Edit Account</h3>
-            <p className="text-xs font-mono text-[#5a8170] mt-1 mb-5">{editingUser.email}</p>
+            <p className="text-xs font-mono text-[#3e6353] mt-1 mb-5">{editingUser.email}</p>
 
             <div className="space-y-4">
               <div>
-                <label className="text-[10px] uppercase font-bold tracking-wider text-[#5a8170]">
+                <label className="text-[10px] uppercase font-bold tracking-wider text-[#3e6353]">
                   Full Name
                 </label>
                 <input
